@@ -31,20 +31,24 @@ jobs:
           cp native/android/com/kerenpandi/musemanager/*.kt android/app/src/main/java/com/kerenpandi/musemanager/
           python3 - <<'PY'
           from pathlib import Path
+          nl = chr(10)
           manifest = Path('android/app/src/main/AndroidManifest.xml')
           source = manifest.read_text()
           activity = '<activity android:name=".MuseWebActivity" android:exported="false" android:configChanges="keyboard|keyboardHidden|orientation|screenSize" />'
-          source = source.replace('</application>', f'    {activity}\\n    </application>')
+          source = source.replace('</application>', '    ' + activity + nl + '    </application>')
           manifest.write_text(source)
           gradle = Path('android/app/build.gradle')
           source = gradle.read_text()
-          source += '\\ndependencies { implementation "androidx.webkit:webkit:1.9.0" }\\n'
+          source += nl + 'dependencies { implementation "androidx.webkit:webkit:1.9.0" }' + nl
           gradle.write_text(source)
           main = Path('android/app/src/main/java/com/kerenpandi/musemanager/MainActivity.java')
           if not main.exists():
               raise SystemExit('Capacitor MainActivity.java not found')
           source = main.read_text()
-          source = source.replace('public class MainActivity extends BridgeActivity {', 'public class MainActivity extends BridgeActivity {\\n    @Override\\n    public void onCreate(android.os.Bundle savedInstanceState) {\\n        registerPlugin(MuseProfilesPlugin.class);\\n        super.onCreate(savedInstanceState);\\n    }')
+          old = 'public class MainActivity extends BridgeActivity {'
+          new = old + nl + '    @Override' + nl + '    public void onCreate(android.os.Bundle savedInstanceState) {' + nl + '        registerPlugin(MuseProfilesPlugin.class);' + nl + '        super.onCreate(savedInstanceState);' + nl + '    }'
+          if 'registerPlugin(MuseProfilesPlugin.class)' not in source:
+              source = source.replace(old, new)
           main.write_text(source)
           PY
       - name: Build debug APK
