@@ -28,7 +28,7 @@ jobs:
       - name: Install native multi-profile WebView files
         run: |
           mkdir -p android/app/src/main/java/com/kerenpandi/musemanager
-          cp native/android/com/kerenpandi/musemanager/*.kt android/app/src/main/java/com/kerenpandi/musemanager/
+          cp native/android/com/kerenpandi/musemanager/*.java android/app/src/main/java/com/kerenpandi/musemanager/
           python3 - <<'PY'
           from pathlib import Path
           nl = chr(10)
