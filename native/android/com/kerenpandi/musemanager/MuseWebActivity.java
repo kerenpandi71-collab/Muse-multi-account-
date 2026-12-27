@@ -15,7 +15,7 @@ import java.util.Locale;
 public class MuseWebActivity extends Activity {
     public static final String EXTRA_PROFILE_ID = "profile_id";
     public static final String EXTRA_PROFILE_LABEL = "profile_label";
-    private static final String MUSE_URL = "https://www.meta.ai/";
+    private static final String MUSE_URL = "https://platform.muse.ai/login?return_to=%2F";
     private WebView webView;
 
     @Override
