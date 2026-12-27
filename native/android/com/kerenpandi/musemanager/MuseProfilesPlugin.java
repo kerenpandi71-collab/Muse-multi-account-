@@ -11,7 +11,8 @@ public class MuseProfilesPlugin extends Plugin {
     @PluginMethod
     public void openProfile(PluginCall call) {
         Integer id = call.getInt("profileId");
-        String label = call.getString("profileLabel", "Profil");
+        String label = call.getString("profileLabel");
+        if (label == null) label = "Profil";
         if (id == null || id < 1 || id > 100) {
             call.reject("ID profil tidak valid");
             return;
