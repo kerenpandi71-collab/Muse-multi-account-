@@ -25,6 +25,28 @@ jobs:
         run: |
           npx cap add android
           npx cap sync android
+      - name: Install native multi-profile WebView files
+        run: |
+          mkdir -p android/app/src/main/java/com/kerenpandi/musemanager
+          cp native/android/com/kerenpandi/musemanager/*.kt android/app/src/main/java/com/kerenpandi/musemanager/
+          python3 - <<'PY'
+          from pathlib import Path
+          manifest = Path('android/app/src/main/AndroidManifest.xml')
+          source = manifest.read_text()
+          activity = '<activity android:name=".MuseWebActivity" android:exported="false" android:configChanges="keyboard|keyboardHidden|orientation|screenSize" />'
+          source = source.replace('</application>', f'    {activity}\\n    </application>')
+          manifest.write_text(source)
+          gradle = Path('android/app/build.gradle')
+          source = gradle.read_text()
+          source += '\\ndependencies { implementation "androidx.webkit:webkit:1.9.0" }\\n'
+          gradle.write_text(source)
+          main = Path('android/app/src/main/java/com/kerenpandi/musemanager/MainActivity.java')
+          if not main.exists():
+              raise SystemExit('Capacitor MainActivity.java not found')
+          source = main.read_text()
+          source = source.replace('public class MainActivity extends BridgeActivity {', 'public class MainActivity extends BridgeActivity {\\n    @Override\\n    public void onCreate(android.os.Bundle savedInstanceState) {\\n        registerPlugin(MuseProfilesPlugin.class);\\n        super.onCreate(savedInstanceState);\\n    }')
+          main.write_text(source)
+          PY
       - name: Build debug APK
         working-directory: android
         run: |
