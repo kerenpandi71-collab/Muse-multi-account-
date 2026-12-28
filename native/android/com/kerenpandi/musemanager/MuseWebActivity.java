@@ -86,6 +86,7 @@ public class MuseWebActivity extends Activity {
     private TextView networkView;
     private final Set<Integer> loadedProfiles = new HashSet<>();
     private final Set<Integer> failedProfiles = new HashSet<>();
+    private long lastAutoRetryAt = 0;
     private ConnectivityManager connectivityManager;
     private ConnectivityManager.NetworkCallback networkCallback;
     private TextView titleView;
@@ -518,15 +519,7 @@ public class MuseWebActivity extends Activity {
         Button retry = new Button(this);
         retry.setText("Coba lagi");
         retry.setAllCaps(false);
-        retry.setOnClickListener(v -> {
-            int id = profileIds.get(currentIndex);
-            WebView active = profileViews.get(id);
-            failedProfiles.remove(id);
-            loadedProfiles.remove(id);
-            updateLoadingMessage();
-            if (loadingOverlay.getParent() == null) contentFrame.addView(loadingOverlay, new FrameLayout.LayoutParams(-1, -1));
-            if (active != null) active.loadUrl(MUSE_URL);
-        });
+        retry.setOnClickListener(v -> retryProfile(profileIds.get(currentIndex)));
         LinearLayout.LayoutParams retryLp = new LinearLayout.LayoutParams(-2, dp(44));
         retryLp.topMargin = dp(18);
         panel.addView(retry, retryLp);
@@ -535,6 +528,22 @@ public class MuseWebActivity extends Activity {
         loadingOverlay.setBackgroundColor(Color.rgb(250, 250, 252));
         loadingOverlay.setClickable(true);
         loadingOverlay.addView(panel, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    private void retryProfile(int profileId) {
+        if (profileId < 1 || profileId > 100 || profileIds.isEmpty()) return;
+        WebView active = profileViews.get(profileId);
+        if (active == null) return;
+        failedProfiles.remove(profileId);
+        loadedProfiles.remove(profileId);
+        if (profileIds.get(currentIndex) == profileId) {
+            updateLoadingMessage();
+            if (loadingOverlay.getParent() == null) {
+                contentFrame.addView(loadingOverlay, new FrameLayout.LayoutParams(-1, -1));
+            }
+        }
+        active.stopLoading();
+        active.loadUrl(MUSE_URL);
     }
 
     private void updateLoadingMessage() {
@@ -565,7 +574,19 @@ public class MuseWebActivity extends Activity {
         connectivityManager = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
         if (connectivityManager == null || android.os.Build.VERSION.SDK_INT < 24) return;
         networkCallback = new ConnectivityManager.NetworkCallback() {
-            @Override public void onAvailable(Network network) { runOnUiThread(() -> updateNetworkState()); }
+            @Override public void onAvailable(Network network) {
+                runOnUiThread(() -> {
+                    updateNetworkState();
+                    int activeId = profileIds.isEmpty() ? -1 : profileIds.get(currentIndex);
+                    if (activeId > 0 && failedProfiles.contains(activeId)) {
+                        long now = System.currentTimeMillis();
+                        if (now - lastAutoRetryAt > 5000) {
+                            lastAutoRetryAt = now;
+                            contentFrame.postDelayed(() -> retryProfile(activeId), 1200);
+                        }
+                    }
+                });
+            }
             @Override public void onLost(Network network) { runOnUiThread(() -> updateNetworkState()); }
             @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) { runOnUiThread(() -> updateNetworkState()); }
         };
