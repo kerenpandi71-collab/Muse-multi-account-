@@ -14,7 +14,6 @@ export default function App() {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('Semua')
   const [dark, setDark] = useState(true)
-  const [selected, setSelected] = useState<Profile | null>(null)
   const [switcherOpen, setSwitcherOpen] = useState(false)
   const [activeTab, setActiveTab] = useState('Beranda')
   const importRef = useRef<HTMLInputElement>(null)
@@ -27,7 +26,6 @@ export default function App() {
     return matches && (filter === 'Semua' || p.status === filter)
   }), [profiles, query, filter])
   const openMuse = async (profile: Profile) => { try { await MuseProfiles.openProfile({ profileId: profile.id, profileLabel: profile.label, profiles: profiles.map(({ id, label }) => ({ id, label })) }) } catch (error) { alert(error instanceof Error ? error.message : 'Fitur WebView hanya tersedia di APK Android terbaru.') } }
-  const save = (next: Profile) => { setProfiles(old => old.map(p => p.id === next.id ? { ...next, updatedAt: new Date().toISOString() } : p)); setSelected(null) }
   const exportData = () => { const blob = new Blob([JSON.stringify({ app: 'Muse Manager', version: 1, exportedAt: new Date().toISOString(), profiles }, null, 2)], { type: 'application/json' }); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = 'muse-manager-backup.json'; a.click(); URL.revokeObjectURL(url) }
   const importData = async (file?: File) => { if (!file) return; try { const data = JSON.parse(await file.text()); const incoming = Array.isArray(data) ? data : data.profiles; if (!Array.isArray(incoming)) throw new Error('Format cadangan tidak dikenali'); const defaults = makeProfiles(); setProfiles(defaults.map(p => ({ ...p, ...(incoming.find((x: Profile) => x.id === p.id) || {}) }))); alert('Cadangan berhasil dipulihkan.') } catch (e) { alert(e instanceof Error ? e.message : 'Gagal membaca file.') } if (importRef.current) importRef.current.value = '' }
   return <main className={dark ? 'app dark' : 'app light'}>
