@@ -18,6 +18,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('Beranda')
   const importRef = useRef<HTMLInputElement>(null)
   const launchRef = useRef(false)
+  const [launching, setLaunching] = useState(true)
   useEffect(() => { localStorage.setItem(KEY, JSON.stringify(profiles)) }, [profiles])
   useEffect(() => {
     if (launchRef.current) return
@@ -27,7 +28,7 @@ export default function App() {
       profileId: first.id,
       profileLabel: first.label,
       profiles: profiles.map(({ id, label }) => ({ id, label }))
-    }).catch(() => { launchRef.current = false })
+    }).catch(() => { launchRef.current = false; setLaunching(false) })
   }, [])
   const ready = profiles.filter(p => p.status === 'Siap').length
   const paused = profiles.filter(p => p.status === 'Jeda').length
@@ -39,7 +40,7 @@ export default function App() {
   const openMuse = async (profile: Profile) => { try { await MuseProfiles.openProfile({ profileId: profile.id, profileLabel: profile.label, profiles: profiles.map(({ id, label }) => ({ id, label })) }) } catch (error) { alert(error instanceof Error ? error.message : 'Fitur WebView hanya tersedia di APK Android terbaru.') } }
   const exportData = () => { const blob = new Blob([JSON.stringify({ app: 'Muse Manager', version: 1, exportedAt: new Date().toISOString(), profiles }, null, 2)], { type: 'application/json' }); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = 'muse-manager-backup.json'; a.click(); URL.revokeObjectURL(url) }
   const importData = async (file?: File) => { if (!file) return; try { const data = JSON.parse(await file.text()); const incoming = Array.isArray(data) ? data : data.profiles; if (!Array.isArray(incoming)) throw new Error('Format cadangan tidak dikenali'); const defaults = makeProfiles(); setProfiles(defaults.map(p => ({ ...p, ...(incoming.find((x: Profile) => x.id === p.id) || {}) }))); alert('Cadangan berhasil dipulihkan.') } catch (e) { alert(e instanceof Error ? e.message : 'Gagal membaca file.') } if (importRef.current) importRef.current.value = '' }
-  if (launchRef.current) return <main className={dark ? 'app dark launch-screen' : 'app light launch-screen'}><div className="launch-brand"><div className="logo">M</div><strong>Membuka Muse AI · Profil 01</strong><span>Menyiapkan ruang akun...</span></div></main>
+  if (launching) return <main className={dark ? 'app dark launch-screen' : 'app light launch-screen'}><div className="launch-brand"><div className="logo">M</div><strong>Membuka Muse AI · Profil 01</strong><span>Menyiapkan ruang akun...</span></div></main>
   return <main className={dark ? 'app dark' : 'app light'}>
     <header className="topbar"><div className="brand"><div className="logo">M</div><div><strong>Muse Manager</strong><span>Pengelola profil pribadi</span></div></div><button className="icon-btn" onClick={() => setDark(!dark)} aria-label="Ganti tema">{dark ? '☀' : '☾'}</button></header>
     <section className="hero"><div><div className="eyebrow">RUANG KERJA</div><h1>Semua profil, <em>lebih teratur.</em></h1><p>Kelola catatan hingga 100 profil dalam satu dashboard.</p></div><div className="hero-mark">M<span>100</span></div></section>
