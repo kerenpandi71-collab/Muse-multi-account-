@@ -16,6 +16,7 @@ import android.graphics.Color;
 import android.view.Gravity;
 import android.view.Window;
 import android.view.WindowManager;
+import androidx.core.view.WindowCompat;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 import org.json.JSONArray;
@@ -52,6 +53,7 @@ public class MuseWebActivity extends Activity {
         }
 
         Window window = getWindow();
+        WindowCompat.setDecorFitsSystemWindows(window, true);
         window.setStatusBarColor(Color.rgb(16, 19, 28));
         window.setNavigationBarColor(Color.rgb(16, 19, 28));
         window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
@@ -97,7 +99,7 @@ public class MuseWebActivity extends Activity {
         header.addView(titleRow);
 
         profileScroller = new HorizontalScrollView(this);
-        profileScroller.setHorizontalScrollBarEnabled(true);
+        profileScroller.setHorizontalScrollBarEnabled(false);
         profileScroller.setFillViewport(false);
         profileScroller.setClipToPadding(false);
         profileScroller.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
@@ -146,11 +148,12 @@ public class MuseWebActivity extends Activity {
             final int index = i;
             Button chip = new Button(this);
             chip.setAllCaps(false);
-            chip.setText(profileLabels.get(i));
-            chip.setTextSize(11);
+            chip.setText(String.format(Locale.US, "%02d · %s", profileIds.get(i), profileLabels.get(i)));
+            chip.setTextSize(10);
             chip.setMinHeight(dp(40));
             chip.setMinimumHeight(dp(40));
-            chip.setPadding(dp(12), 0, dp(12), 0);
+            chip.setPadding(dp(9), 0, dp(9), 0);
+            chip.setMaxWidth(dp(132));
             chip.setFocusable(true);
             chip.setClickable(true);
             chip.setTextColor(i == currentIndex ? Color.WHITE : Color.rgb(205, 207, 220));
