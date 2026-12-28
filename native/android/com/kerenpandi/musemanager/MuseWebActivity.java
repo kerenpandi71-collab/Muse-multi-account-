@@ -114,6 +114,7 @@ public class MuseWebActivity extends Activity {
         }
 
         Window window = getWindow();
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         WindowCompat.setDecorFitsSystemWindows(window, false);
         window.setStatusBarColor(Color.rgb(16, 19, 28));
         window.setNavigationBarColor(Color.rgb(16, 19, 28));
@@ -129,7 +130,9 @@ public class MuseWebActivity extends Activity {
         root.setFocusableInTouchMode(true);
         ViewCompat.setOnApplyWindowInsetsListener(root, (view, insets) -> {
             androidx.core.graphics.Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
-            view.setPadding(0, bars.top, 0, bars.bottom);
+            androidx.core.graphics.Insets ime = insets.getInsets(WindowInsetsCompat.Type.ime());
+            int bottom = Math.max(bars.bottom, insets.isVisible(WindowInsetsCompat.Type.ime()) ? ime.bottom : 0);
+            view.setPadding(0, bars.top, 0, bottom);
             return insets;
         });
 
@@ -325,7 +328,11 @@ public class MuseWebActivity extends Activity {
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setDomStorageEnabled(true);
         web.getSettings().setLoadsImagesAutomatically(true);
-        web.getSettings().setJavaScriptCanOpenWindowsAutomatically(false);
+        web.getSettings().setJavaScriptCanOpenWindowsAutomatically(true);
+        web.getSettings().setSupportMultipleWindows(false);
+        CookieManager cookieManager = CookieManager.getInstance();
+        cookieManager.setAcceptCookie(true);
+        if (android.os.Build.VERSION.SDK_INT >= 21) cookieManager.setAcceptThirdPartyCookies(web, true);
         web.addJavascriptInterface(new BlobDownloadBridge(), "MuseDownloadBridge");
         web.setWebViewClient(new WebViewClient() {
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
@@ -349,6 +356,7 @@ public class MuseWebActivity extends Activity {
                 loadedProfiles.add(profileId);
                 if (profileIds.get(currentIndex) == profileId) hideLoadingOverlay();
                 view.evaluateJavascript("(function(){if(window.__museDownloadHook)return;window.__museDownloadHook=true;document.addEventListener('click',function(e){var a=e.target&&e.target.closest?e.target.closest('a[download],a[href^=\"blob:\"],a[href^=\"data:\"]'):null;if(!a)return;var h=a.href||'';if(h.indexOf('blob:')===0||h.indexOf('data:')===0){e.preventDefault();fetch(h).then(function(r){return r.blob()}).then(async function(b){var id=window.MuseDownloadBridge.start(a.download||'muse-download',b.type||'application/octet-stream');if(!id)throw new Error('Gagal membuat file');var reader=b.stream().getReader();while(true){var part=await reader.read();if(part.done)break;var bytes=part.value;for(var off=0;off<bytes.length;off+=196608){var chunk=bytes.subarray(off,Math.min(off+196608,bytes.length));var bin='';for(var i=0;i<chunk.length;i++)bin+=String.fromCharCode(chunk[i]);if(!window.MuseDownloadBridge.write(id,btoa(bin)))throw new Error('Gagal menulis bagian file');}}window.MuseDownloadBridge.finish(id);}).catch(function(err){console.error('Muse download failed',err);});}},true)})()", null);
+                view.evaluateJavascript("(function(){if(window.__museKeyboardFix)return;window.__museKeyboardFix=true;var schedule=function(){setTimeout(function(){var e=document.activeElement;if(!e)return;var editable=e.matches&&e.matches('textarea,input,[contenteditable=true],[role=textbox]');if(editable&&e.scrollIntoView)e.scrollIntoView({block:'nearest',inline:'nearest',behavior:'smooth'});},180)};document.addEventListener('focusin',schedule,true);if(window.visualViewport)window.visualViewport.addEventListener('resize',schedule);})();", null);
             }
         });
         web.setWebChromeClient(new WebChromeClient() {
@@ -829,6 +837,10 @@ public class MuseWebActivity extends Activity {
         if (connectivityManager != null && networkCallback != null) {
             try { connectivityManager.unregisterNetworkCallback(networkCallback); } catch (Exception ignored) { }
         }
+        for (OutputStream output : blobStreams.values()) { try { output.close(); } catch (Exception ignored) { } }
+        blobStreams.clear();
+        for (Uri uri : blobUris.values()) { try { getContentResolver().delete(uri, null, null); } catch (Exception ignored) { } }
+        blobUris.clear();
         for (WebView web : profileViews.values()) {
             if (web.getParent() instanceof ViewGroup) {
                 ((ViewGroup) web.getParent()).removeView(web);
