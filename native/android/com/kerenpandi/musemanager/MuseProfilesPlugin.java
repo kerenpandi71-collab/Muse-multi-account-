@@ -44,6 +44,16 @@ public class MuseProfilesPlugin extends Plugin {
                 } catch (Exception ignored) { }
             }
         }
+        android.content.SharedPreferences saved = getContext().getSharedPreferences("muse_manager_profiles", android.content.Context.MODE_PRIVATE);
+        String savedJson = saved.getString("profiles_json", null);
+        if (savedJson != null) {
+            try {
+                JSONArray restored = new JSONArray(savedJson);
+                if (restored.length() > 0 && restored.length() <= 100) profiles = restored;
+            } catch (Exception ignored) { }
+        } else if (profiles.length() > 0) {
+            saved.edit().putString("profiles_json", profiles.toString()).apply();
+        }
         if (id == null || id < 1 || id > 100) {
             call.reject("ID profil tidak valid");
             return;
