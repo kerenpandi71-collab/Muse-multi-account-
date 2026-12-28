@@ -1,6 +1,9 @@
 package com.kerenpandi.musemanager;
 
 import android.app.Activity;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.app.DownloadManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -25,6 +28,8 @@ import android.webkit.WebChromeClient;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.ProgressBar;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -36,6 +41,7 @@ import android.view.WindowManager;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 import org.json.JSONArray;
@@ -43,6 +49,8 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Locale;
+import java.util.HashSet;
+import java.util.Set;
 
 public class MuseWebActivity extends Activity {
     public static final String EXTRA_PROFILE_ID = "profile_id";
@@ -56,6 +64,13 @@ public class MuseWebActivity extends Activity {
     private LinearLayout root;
     private LinearLayout chipRow;
     private LinearLayout webContainer;
+    private FrameLayout contentFrame;
+    private View loadingOverlay;
+    private TextView loadingTitle;
+    private TextView networkView;
+    private final Set<Integer> loadedProfiles = new HashSet<>();
+    private ConnectivityManager connectivityManager;
+    private ConnectivityManager.NetworkCallback networkCallback;
     private TextView titleView;
     private TextView statusView;
     private HorizontalScrollView profileScroller;
@@ -107,6 +122,12 @@ public class MuseWebActivity extends Activity {
         titleView.setGravity(Gravity.CENTER_VERTICAL);
         titleRow.addView(titleView, new LinearLayout.LayoutParams(0, dp(42), 1));
 
+        networkView = new TextView(this);
+        networkView.setTextSize(10);
+        networkView.setTextColor(Color.rgb(184, 166, 255));
+        networkView.setPadding(dp(5), 0, dp(8), 0);
+        titleRow.addView(networkView, new LinearLayout.LayoutParams(-2, dp(42)));
+
         sidebarToggle = new Button(this);
         sidebarToggle.setAllCaps(false);
         sidebarToggle.setText("☰  Profil");
@@ -147,9 +168,17 @@ public class MuseWebActivity extends Activity {
         root.addView(header, new LinearLayout.LayoutParams(-1, -2));
         webContainer = new LinearLayout(this);
         webContainer.setOrientation(LinearLayout.VERTICAL);
+        contentFrame = new FrameLayout(this);
+        webContainer.addView(contentFrame, new LinearLayout.LayoutParams(-1, -1));
         root.addView(webContainer, new LinearLayout.LayoutParams(-1, 0, 1f));
         setContentView(root);
 
+        WindowInsetsControllerCompat barsController = WindowCompat.getInsetsController(window, root);
+        barsController.hide(WindowInsetsCompat.Type.systemBars());
+        barsController.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+
+        buildNativeLoadingOverlay();
+        registerNetworkMonitor();
         rebuildProfileChips();
         showSelectedProfile();
     }
@@ -223,8 +252,16 @@ public class MuseWebActivity extends Activity {
         if (selected.getParent() instanceof ViewGroup) {
             ((ViewGroup) selected.getParent()).removeView(selected);
         }
-        webContainer.removeAllViews();
-        webContainer.addView(selected, new LinearLayout.LayoutParams(-1, -1));
+        if (selected.getParent() instanceof ViewGroup) {
+            ((ViewGroup) selected.getParent()).removeView(selected);
+        }
+        contentFrame.removeAllViews();
+        contentFrame.addView(selected, new FrameLayout.LayoutParams(-1, -1));
+        if (!loadedProfiles.contains(profileId)) {
+            if (loadingOverlay.getParent() instanceof ViewGroup) ((ViewGroup) loadingOverlay.getParent()).removeView(loadingOverlay);
+            contentFrame.addView(loadingOverlay, new FrameLayout.LayoutParams(-1, -1));
+            updateLoadingMessage();
+        }
         statusView.setText("Akun aktif: " + profileLabels.get(currentIndex) + "  ·  Geser daftar akun di atas");
     }
 
@@ -248,12 +285,26 @@ public class MuseWebActivity extends Activity {
         web.getSettings().setJavaScriptCanOpenWindowsAutomatically(false);
         web.addJavascriptInterface(new BlobDownloadBridge(), "MuseDownloadBridge");
         web.setWebViewClient(new WebViewClient() {
+            @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                super.onPageStarted(view, url, favicon);
+                if (profileIds.get(currentIndex) == profileId && !loadedProfiles.contains(profileId)) updateLoadingMessage();
+            }
             @Override public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
+                loadedProfiles.add(profileId);
+                if (profileIds.get(currentIndex) == profileId) hideLoadingOverlay();
                 view.evaluateJavascript("(function(){if(window.__museDownloadHook)return;window.__museDownloadHook=true;document.addEventListener('click',function(e){var a=e.target&&e.target.closest?e.target.closest('a[download],a[href^=\"blob:\"],a[href^=\"data:\"]'):null;if(!a)return;var h=a.href||'';if(h.indexOf('blob:')===0||h.indexOf('data:')===0){e.preventDefault();fetch(h).then(function(r){return r.blob()}).then(function(b){var f=new FileReader();f.onload=function(){window.MuseDownloadBridge.save(f.result,a.download||'muse-download',b.type||'application/octet-stream')};f.readAsDataURL(b)}).catch(function(){});}},true)})()", null);
             }
         });
-        web.setWebChromeClient(new WebChromeClient());
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override public void onProgressChanged(WebView view, int progress) {
+                super.onProgressChanged(view, progress);
+                if (profileIds.get(currentIndex) == profileId && !loadedProfiles.contains(profileId)) {
+                    if (loadingTitle != null) loadingTitle.setText("Memuat Muse AI · " + progress + "%");
+                    if (progress >= 100) hideLoadingOverlay();
+                }
+            }
+        });
         web.setDownloadListener(new DownloadListener() {
             @Override
             public void onDownloadStart(String url, String userAgent, String contentDisposition,
@@ -323,6 +374,107 @@ public class MuseWebActivity extends Activity {
             Toast.makeText(this, "Tersimpan di Download · " + safeName, Toast.LENGTH_LONG).show();
         } catch (Exception error) { Toast.makeText(this, "Unduhan gagal: " + error.getMessage(), Toast.LENGTH_LONG).show(); }
     }
+
+    private void buildNativeLoadingOverlay() {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setGravity(Gravity.CENTER_VERTICAL);
+        panel.setPadding(dp(24), dp(28), dp(24), dp(28));
+        panel.setBackgroundColor(Color.rgb(250, 250, 252));
+
+        TextView brand = new TextView(this);
+        brand.setText("Muse AI");
+        brand.setTextColor(Color.rgb(28, 29, 40));
+        brand.setTextSize(24);
+        brand.setTypeface(null, android.graphics.Typeface.BOLD);
+        panel.addView(brand);
+
+        loadingTitle = new TextView(this);
+        loadingTitle.setText("Menyiapkan ruang akun...");
+        loadingTitle.setTextColor(Color.rgb(95, 91, 115));
+        loadingTitle.setTextSize(13);
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(-1, -2);
+        titleLp.topMargin = dp(8);
+        panel.addView(loadingTitle, titleLp);
+
+        ProgressBar progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progress.setIndeterminate(true);
+        LinearLayout.LayoutParams progressLp = new LinearLayout.LayoutParams(-1, dp(5));
+        progressLp.topMargin = dp(22);
+        panel.addView(progress, progressLp);
+
+        for (int i = 0; i < 3; i++) {
+            View skeleton = new View(this);
+            GradientDrawable shape = new GradientDrawable();
+            shape.setColor(Color.rgb(232, 233, 239));
+            shape.setCornerRadius(dp(14));
+            skeleton.setBackground(shape);
+            LinearLayout.LayoutParams row = new LinearLayout.LayoutParams(-1, dp(i == 1 ? 72 : 48));
+            row.topMargin = dp(16);
+            panel.addView(skeleton, row);
+        }
+
+        Button retry = new Button(this);
+        retry.setText("Coba lagi");
+        retry.setAllCaps(false);
+        retry.setOnClickListener(v -> {
+            WebView active = profileViews.get(profileIds.get(currentIndex));
+            if (active != null) active.reload();
+        });
+        LinearLayout.LayoutParams retryLp = new LinearLayout.LayoutParams(-2, dp(44));
+        retryLp.topMargin = dp(18);
+        panel.addView(retry, retryLp);
+
+        loadingOverlay = new FrameLayout(this);
+        loadingOverlay.setBackgroundColor(Color.rgb(250, 250, 252));
+        loadingOverlay.setClickable(true);
+        loadingOverlay.addView(panel, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    private void updateLoadingMessage() {
+        if (loadingTitle == null) return;
+        String network = getNetworkDescription();
+        loadingTitle.setText(network + " · Menyiapkan Muse AI");
+        if (networkView != null) networkView.setText(network);
+    }
+
+    private void hideLoadingOverlay() {
+        if (loadingOverlay != null && loadingOverlay.getParent() instanceof ViewGroup) {
+            ((ViewGroup) loadingOverlay.getParent()).removeView(loadingOverlay);
+        }
+    }
+
+    private String getNetworkDescription() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            Network active = cm == null ? null : cm.getActiveNetwork();
+            NetworkCapabilities caps = active == null || cm == null ? null : cm.getNetworkCapabilities(active);
+            if (caps == null || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return "Offline";
+            int speed = caps.getLinkDownstreamBandwidthKbps();
+            return speed > 0 && speed < 1500 ? "Koneksi lambat" : "Online";
+        } catch (Exception ignored) { return "Memeriksa jaringan"; }
+    }
+
+    private void registerNetworkMonitor() {
+        connectivityManager = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+        if (connectivityManager == null || android.os.Build.VERSION.SDK_INT < 24) return;
+        networkCallback = new ConnectivityManager.NetworkCallback() {
+            @Override public void onAvailable(Network network) { runOnUiThread(() -> updateNetworkState()); }
+            @Override public void onLost(Network network) { runOnUiThread(() -> updateNetworkState()); }
+            @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) { runOnUiThread(() -> updateNetworkState()); }
+        };
+        try {
+            connectivityManager.registerDefaultNetworkCallback(networkCallback);
+            updateNetworkState();
+        } catch (Exception ignored) { }
+    }
+
+    private void updateNetworkState() {
+        String state = getNetworkDescription();
+        if (networkView != null) networkView.setText(state);
+        if (loadingTitle != null && loadingOverlay.getParent() != null) loadingTitle.setText(state + " · Menyiapkan Muse AI");
+    }
+
     private void showUnsupportedMessage() {
         webContainer.removeAllViews();
         TextView body = new TextView(this);
@@ -355,6 +507,9 @@ public class MuseWebActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (connectivityManager != null && networkCallback != null) {
+            try { connectivityManager.unregisterNetworkCallback(networkCallback); } catch (Exception ignored) { }
+        }
         for (WebView web : profileViews.values()) {
             if (web.getParent() instanceof ViewGroup) {
                 ((ViewGroup) web.getParent()).removeView(web);
