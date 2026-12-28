@@ -1,6 +1,19 @@
 package com.kerenpandi.musemanager;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.text.InputType;
+import android.widget.EditText;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.security.SecureRandom;
+import javax.crypto.Cipher;
+import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.PBEKeySpec;
+import javax.crypto.spec.SecretKeySpec;
+import java.util.Arrays;
+
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -79,6 +92,11 @@ public class MuseWebActivity extends Activity {
     private HorizontalScrollView profileScroller;
     private Button sidebarToggle;
     private boolean sidebarVisible = false;
+    private LinearLayout sidebarActions;
+    private static final int BACKUP_CREATE_REQUEST = 7315;
+    private static final int BACKUP_OPEN_REQUEST = 7316;
+    private byte[] pendingBackupBytes;
+    private String pendingBackupPassword;
     private static final int FILE_CHOOSER_REQUEST = 7314;
     private ValueCallback<Uri[]> pendingFileChooser;
 
@@ -146,6 +164,7 @@ public class MuseWebActivity extends Activity {
             sidebarVisible = !sidebarVisible;
             profileScroller.setVisibility(sidebarVisible ? View.VISIBLE : View.GONE);
             statusView.setVisibility(sidebarVisible ? View.VISIBLE : View.GONE);
+            sidebarActions.setVisibility(sidebarVisible ? View.VISIBLE : View.GONE);
             sidebarToggle.setText(sidebarVisible ? "✕  Tutup" : "☰  Profil");
         });
         titleRow.addView(sidebarToggle, new LinearLayout.LayoutParams(-2, dp(38)));
@@ -163,6 +182,23 @@ public class MuseWebActivity extends Activity {
         LinearLayout.LayoutParams scrollerLp = new LinearLayout.LayoutParams(-1, dp(46));
         scrollerLp.topMargin = dp(7);
         header.addView(profileScroller, scrollerLp);
+
+        sidebarActions = new LinearLayout(this);
+        sidebarActions.setOrientation(LinearLayout.HORIZONTAL);
+        sidebarActions.setVisibility(View.GONE);
+        Button backupButton = new Button(this);
+        backupButton.setText("Backup");
+        backupButton.setAllCaps(false);
+        backupButton.setTextSize(11);
+        backupButton.setOnClickListener(v -> showBackupPasswordDialog(true));
+        Button restoreButton = new Button(this);
+        restoreButton.setText("Restore");
+        restoreButton.setAllCaps(false);
+        restoreButton.setTextSize(11);
+        restoreButton.setOnClickListener(v -> showBackupPasswordDialog(false));
+        sidebarActions.addView(backupButton, new LinearLayout.LayoutParams(0, dp(42), 1));
+        sidebarActions.addView(restoreButton, new LinearLayout.LayoutParams(0, dp(42), 1));
+        header.addView(sidebarActions);
 
         statusView = new TextView(this);
         statusView.setTextColor(Color.rgb(184, 166, 255));
@@ -536,9 +572,176 @@ public class MuseWebActivity extends Activity {
         return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
     }
 
+
+    private void showBackupPasswordDialog(boolean backup) {
+        EditText password = new EditText(this);
+        password.setSingleLine(true);
+        password.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        password.setHint("Minimal 8 karakter");
+        int pad = dp(20);
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setPadding(pad, dp(8), pad, 0);
+        wrap.addView(password, new LinearLayout.LayoutParams(-1, dp(52)));
+        new AlertDialog.Builder(this)
+            .setTitle(backup ? "Buat backup terenkripsi" : "Pulihkan backup")
+            .setMessage(backup
+                ? "Buat kata sandi minimal 8 karakter. Simpan kata sandi ini; tanpa kata sandi backup tidak dapat dibuka."
+                : "Masukkan kata sandi yang digunakan saat membuat backup.")
+            .setView(wrap)
+            .setNegativeButton("Batal", null)
+            .setPositiveButton(backup ? "Lanjutkan" : "Pilih file", (dialog, which) -> {
+                String value = password.getText().toString();
+                if (value.length() < 8) {
+                    Toast.makeText(this, "Kata sandi minimal 8 karakter", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                if (backup) createEncryptedBackup(value);
+                else {
+                    pendingBackupPassword = value;
+                    Intent open = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    open.addCategory(Intent.CATEGORY_OPENABLE);
+                    open.setType("application/octet-stream");
+                    startActivityForResult(open, BACKUP_OPEN_REQUEST);
+                }
+            }).show();
+    }
+
+    private JSONArray currentProfilesJson() throws Exception {
+        JSONArray array = new JSONArray();
+        for (int i = 0; i < profileIds.size(); i++) {
+            JSONObject item = new JSONObject();
+            item.put("id", profileIds.get(i));
+            item.put("label", profileLabels.get(i));
+            array.put(item);
+        }
+        return array;
+    }
+
+    private void createEncryptedBackup(String password) {
+        try {
+            JSONObject payload = new JSONObject();
+            payload.put("format", "muse-manager-backup");
+            payload.put("version", 1);
+            payload.put("createdAt", System.currentTimeMillis());
+            payload.put("activeProfileId", profileIds.get(currentIndex));
+            payload.put("profiles", currentProfilesJson());
+            byte[] plain = payload.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            byte[] salt = new byte[16];
+            byte[] iv = new byte[12];
+            SecureRandom random = new SecureRandom();
+            random.nextBytes(salt);
+            random.nextBytes(iv);
+            SecretKeyFactory factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256");
+            PBEKeySpec spec = new PBEKeySpec(password.toCharArray(), salt, 150000, 256);
+            byte[] key = factory.generateSecret(spec).getEncoded();
+            spec.clearPassword();
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, iv));
+            byte[] encrypted = cipher.doFinal(plain);
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            output.write("MUSEBK01".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            output.write(salt);
+            output.write(iv);
+            output.write(encrypted);
+            pendingBackupBytes = output.toByteArray();
+            pendingBackupPassword = password;
+            Intent create = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            create.addCategory(Intent.CATEGORY_OPENABLE);
+            create.setType("application/octet-stream");
+            create.putExtra(Intent.EXTRA_TITLE, "MuseManager-Backup.musebackup");
+            startActivityForResult(create, BACKUP_CREATE_REQUEST);
+        } catch (Exception error) {
+            Toast.makeText(this, "Tidak dapat membuat backup: " + error.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void restoreProfilesFromBackup(byte[] file, String password) {
+        try {
+            byte[] magic = "MUSEBK01".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+            if (file.length < 8 + 16 + 12 + 16 || !Arrays.equals(Arrays.copyOfRange(file, 0, 8), magic)) {
+                throw new IllegalArgumentException("Format file backup tidak dikenal");
+            }
+            byte[] salt = Arrays.copyOfRange(file, 8, 24);
+            byte[] iv = Arrays.copyOfRange(file, 24, 36);
+            byte[] encrypted = Arrays.copyOfRange(file, 36, file.length);
+            SecretKeyFactory factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256");
+            PBEKeySpec spec = new PBEKeySpec(password.toCharArray(), salt, 150000, 256);
+            byte[] key = factory.generateSecret(spec).getEncoded();
+            spec.clearPassword();
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, iv));
+            JSONObject payload = new JSONObject(new String(cipher.doFinal(encrypted), java.nio.charset.StandardCharsets.UTF_8));
+            if (!"muse-manager-backup".equals(payload.optString("format")) || payload.optInt("version") != 1) {
+                throw new IllegalArgumentException("Versi backup tidak didukung");
+            }
+            JSONArray restored = payload.optJSONArray("profiles");
+            if (restored == null || restored.length() < 1 || restored.length() > 100) {
+                throw new IllegalArgumentException("Daftar profil pada backup tidak valid");
+            }
+            ArrayList<Integer> newIds = new ArrayList<>();
+            ArrayList<String> newLabels = new ArrayList<>();
+            for (int i = 0; i < restored.length(); i++) {
+                JSONObject item = restored.optJSONObject(i);
+                if (item == null) continue;
+                int id = item.optInt("id", -1);
+                if (id < 1 || id > 100 || newIds.contains(id)) continue;
+                newIds.add(id);
+                newLabels.add(item.optString("label", String.format(Locale.US, "Profil %02d", id)));
+            }
+            if (newIds.isEmpty()) throw new IllegalArgumentException("Tidak ada profil yang dapat dipulihkan");
+            profileIds.clear();
+            profileIds.addAll(newIds);
+            profileLabels.clear();
+            profileLabels.addAll(newLabels);
+            JSONArray savedProfiles = currentProfilesJson();
+            getSharedPreferences("muse_manager_profiles", MODE_PRIVATE).edit()
+                .putString("profiles_json", savedProfiles.toString()).apply();
+            int activeId = payload.optInt("activeProfileId", profileIds.get(0));
+            currentIndex = profileIds.indexOf(activeId);
+            if (currentIndex < 0) currentIndex = 0;
+            rebuildProfileChips();
+            showSelectedProfile();
+            Toast.makeText(this, "Restore selesai: " + profileIds.size() + " profil dipulihkan. Login Muse mungkin perlu dilakukan kembali.", Toast.LENGTH_LONG).show();
+        } catch (javax.crypto.AEADBadTagException wrongPassword) {
+            Toast.makeText(this, "Kata sandi salah atau file backup rusak", Toast.LENGTH_LONG).show();
+        } catch (Exception error) {
+            Toast.makeText(this, "Restore gagal: " + error.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == BACKUP_CREATE_REQUEST) {
+            if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null && pendingBackupBytes != null) {
+                try (OutputStream out = getContentResolver().openOutputStream(data.getData())) {
+                    if (out == null) throw new IllegalStateException("Tidak dapat membuka file tujuan");
+                    out.write(pendingBackupBytes);
+                    Toast.makeText(this, "Backup terenkripsi berhasil disimpan", Toast.LENGTH_LONG).show();
+                } catch (Exception error) {
+                    Toast.makeText(this, "Backup gagal: " + error.getMessage(), Toast.LENGTH_LONG).show();
+                }
+            }
+            pendingBackupBytes = null;
+            pendingBackupPassword = null;
+            return;
+        }
+        if (requestCode == BACKUP_OPEN_REQUEST) {
+            if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
+                try (InputStream in = getContentResolver().openInputStream(data.getData())) {
+                    if (in == null) throw new IllegalStateException("Tidak dapat membaca file backup");
+                    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+                    byte[] buffer = new byte[8192];
+                    int count;
+                    while ((count = in.read(buffer)) != -1) bytes.write(buffer, 0, count);
+                    restoreProfilesFromBackup(bytes.toByteArray(), pendingBackupPassword);
+                } catch (Exception error) {
+                    Toast.makeText(this, "Restore gagal: " + error.getMessage(), Toast.LENGTH_LONG).show();
+                }
+            }
+            pendingBackupPassword = null;
+            return;
+        }
         if (requestCode != FILE_CHOOSER_REQUEST) return;
         if (pendingFileChooser == null) return;
         Uri[] results = null;
