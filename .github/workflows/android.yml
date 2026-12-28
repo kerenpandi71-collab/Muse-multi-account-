@@ -34,6 +34,9 @@ jobs:
           nl = chr(10)
           manifest = Path('android/app/src/main/AndroidManifest.xml')
           source = manifest.read_text()
+          permission = '<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />'
+          if permission not in source:
+              source = source.replace('<application', '    ' + permission + nl + '    <application', 1)
           activity = '<activity android:name=".MuseWebActivity" android:exported="false" android:configChanges="keyboard|keyboardHidden|orientation|screenSize" />'
           source = source.replace('</application>', '    ' + activity + nl + '    </application>')
           manifest.write_text(source)
