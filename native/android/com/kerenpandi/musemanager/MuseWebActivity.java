@@ -68,7 +68,7 @@ public class MuseWebActivity extends Activity {
     private LinearLayout chipRow;
     private LinearLayout webContainer;
     private FrameLayout contentFrame;
-    private View loadingOverlay;
+    private FrameLayout loadingOverlay;
     private TextView loadingTitle;
     private TextView networkView;
     private final Set<Integer> loadedProfiles = new HashSet<>();
