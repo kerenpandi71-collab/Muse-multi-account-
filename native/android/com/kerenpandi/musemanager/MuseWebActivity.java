@@ -212,7 +212,7 @@ public class MuseWebActivity extends Activity {
         sidebarActions.addView(backupButton, new LinearLayout.LayoutParams(0, dp(42), 1));
         sidebarActions.addView(restoreButton, new LinearLayout.LayoutParams(0, dp(42), 1));
         Button bridgeButton = new Button(this);
-        bridgeButton.setText("Bridge");
+        bridgeButton.setText("Ruang Kerja");
         bridgeButton.setAllCaps(false);
         bridgeButton.setTextSize(11);
         bridgeButton.setOnClickListener(v -> showBridgeDashboard());
@@ -238,6 +238,7 @@ public class MuseWebActivity extends Activity {
         barsController.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
 
         buildNativeLoadingOverlay();
+        handleBridgeIntent(getIntent());
         registerNetworkMonitor();
         rebuildProfileChips();
         showSelectedProfile();
@@ -245,18 +246,68 @@ public class MuseWebActivity extends Activity {
 
     private BridgeDashboard bridgeDashboard;
     private View bridgeDashboardView;
+    private Button bridgePill;
 
     private void showBridgeDashboard() {
+        hideBridgePill();
         if (bridgeDashboardView != null) return;
         bridgeDashboard = new BridgeDashboard(this);
-        bridgeDashboardView = bridgeDashboard.buildView(() -> {
-            if (bridgeDashboardView != null && bridgeDashboardView.getParent() instanceof ViewGroup) {
-                ((ViewGroup) bridgeDashboardView.getParent()).removeView(bridgeDashboardView);
-            }
-            bridgeDashboardView = null;
-            bridgeDashboard = null;
-        });
+        bridgeDashboardView = bridgeDashboard.buildView(
+                () -> hideBridgeDashboard(false),
+                () -> hideBridgeDashboard(true));
         contentFrame.addView(bridgeDashboardView, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    /** Panel hilang total; bridge + layar kedua tetap jalan di belakang. */
+    private void hideBridgeDashboard(boolean showPill) {
+        if (bridgeDashboard != null) bridgeDashboard.detach();
+        if (bridgeDashboardView != null && bridgeDashboardView.getParent() instanceof ViewGroup) {
+            ((ViewGroup) bridgeDashboardView.getParent()).removeView(bridgeDashboardView);
+        }
+        bridgeDashboardView = null;
+        bridgeDashboard = null;
+        if (showPill && AndroidControlBridge.get(this).isRunning()) showBridgePill();
+    }
+
+    private void showBridgePill() {
+        if (bridgePill != null) return;
+        bridgePill = new Button(this);
+        bridgePill.setText("Muse ●");
+        bridgePill.setAllCaps(false);
+        bridgePill.setTextSize(12);
+        bridgePill.setTextColor(Color.WHITE);
+        bridgePill.setBackground(pillBackground(Color.rgb(112, 79, 226)));
+        bridgePill.setOnClickListener(v -> showBridgeDashboard());
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(92), dp(40));
+        lp.gravity = Gravity.BOTTOM | Gravity.END;
+        lp.setMargins(0, 0, dp(10), dp(12));
+        contentFrame.addView(bridgePill, lp);
+    }
+
+    private void hideBridgePill() {
+        if (bridgePill != null && bridgePill.getParent() instanceof ViewGroup) {
+            ((ViewGroup) bridgePill.getParent()).removeView(bridgePill);
+        }
+        bridgePill = null;
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleBridgeIntent(intent);
+    }
+
+    private void handleBridgeIntent(Intent intent) {
+        if (intent == null) return;
+        if (intent.getBooleanExtra("bridge_stop", false)) {
+            // Bridge + layar kedua tetap jalan saat panel/activity disembunyikan;
+        // berhenti hanya lewat tombol STOP / notifikasi STOP.
+            hideBridgePill();
+            if (bridgeDashboardView != null) hideBridgeDashboard(false);
+        } else if (intent.getBooleanExtra("bridge_open", false)) {
+            showBridgeDashboard();
+        }
     }
 
     private void requestNotificationPermission() {
@@ -1027,7 +1078,8 @@ public class MuseWebActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        try { AndroidControlBridge.get(this).stop(); } catch (Exception ignored) {}
+        // Bridge + layar kedua tetap jalan saat panel/activity disembunyikan;
+        // berhenti hanya lewat tombol STOP / notifikasi STOP.
         if (pendingFileChooser != null) {
             pendingFileChooser.onReceiveValue(null);
             pendingFileChooser = null;

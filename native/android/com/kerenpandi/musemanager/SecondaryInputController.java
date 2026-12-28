@@ -130,6 +130,9 @@ public final class SecondaryInputController {
     }
 
     private boolean injectMotion(int displayId, int action, float x, float y, long when) {
+        if (ShizukuHelper.get(context, audit).injectMotionViaService(displayId, action, x, y)) {
+            return true;
+        }
         MotionEvent event = MotionEvent.obtain(when, when, action, x, y, 0);
         try {
             event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
@@ -141,6 +144,11 @@ public final class SecondaryInputController {
     }
 
     private boolean injectKey(int displayId, int keyCode, long when) {
+        ShizukuHelper helper = ShizukuHelper.get(context, audit);
+        if (helper.userServiceBound()) {
+            return helper.injectKeyViaService(displayId, keyCode, KeyEvent.ACTION_DOWN)
+                    && helper.injectKeyViaService(displayId, keyCode, KeyEvent.ACTION_UP);
+        }
         boolean ok = true;
         for (int action : new int[]{KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP}) {
             KeyEvent event = new KeyEvent(when, when, action, keyCode, 0);

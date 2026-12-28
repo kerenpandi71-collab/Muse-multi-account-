@@ -71,6 +71,27 @@ public final class BridgeAuthentication {
         }
     }
 
+    /**
+     * Pairing otomatis untuk klien lokal di perangkat yang sama: pengguna tidak
+     * menyalin kode apa pun. Token mentah hanya disimpan terenkripsi Keystore
+     * (untuk klien lokal), hash-nya untuk verifikasi. Tetap bisa dicabut.
+     */
+    public synchronized boolean ensureLocalToken() {
+        if (isPaired() && prefs.getString("token_enc", null) != null) return true;
+        byte[] raw = new byte[32];
+        random.nextBytes(raw);
+        String token = Base64.encodeToString(raw, Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);
+        try {
+            prefs.edit().putString("token_hash_enc", encrypt(sha256(token)))
+                    .putString("token_enc", encrypt(token))
+                    .putLong("paired_at", System.currentTimeMillis()).apply();
+            pairingCode = null;
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     public synchronized boolean isPaired() {
         return prefs.getString("token_hash_enc", null) != null;
     }
@@ -91,7 +112,7 @@ public final class BridgeAuthentication {
 
     public synchronized void revoke() {
         pairingCode = null;
-        prefs.edit().remove("token_hash_enc").remove("paired_at").apply();
+        prefs.edit().remove("token_hash_enc").remove("token_enc").remove("paired_at").apply();
     }
 
     /** Maks 60 request terotentikasi per menit. */

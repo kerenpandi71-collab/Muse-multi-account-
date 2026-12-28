@@ -93,3 +93,28 @@ Implemented in native Android code under `native/android/com/kerenpandi/musemana
 4. Call `GET /v1/status` with `Authorization: Bearer <token>`.
 5. `POST /v1/stop` or the dashboard STOP button stops the bridge and releases
    the secondary display. Revoke Pairing invalidates the token immediately.
+
+## Update: satu tap + Shizuku terdaftar
+
+- Panel disederhanakan jadi "Ruang Kerja Muse": tombol **Mulai Kerja**,
+  **Sembunyikan** (panel hilang total, pill kecil "Muse" untuk membuka lagi,
+  bridge + layar kedua tetap jalan, notifikasi kecil dengan STOP), dan **STOP**.
+  Detail teknis (pairing manual, fingerprint, log, preview) ada di menu
+  **Lanjutan** yang tertutup secara default. Pairing klien lokal otomatis
+  (token terenkripsi Android Keystore, tetap bisa dicabut); pengguna tidak
+  menyalin kode apa pun.
+- Muse Manager sekarang **terdaftar ke Shizuku**: plugin Capacitor lokal
+  `plugins/muse-shizuku` membawa `dev.rikka.shizuku:api/provider` dan
+  `ShizukuProvider` + izin `API_V23` ke manifest hasil generate, tanpa
+  mengubah workflow GitHub Actions. Saat **Mulai Kerja**, bila binder Shizuku
+  hidup dan izin belum diberikan, aplikasi memicu request permission sekali
+  dan menampilkan status menunggu izin; sesudah granted, UserService
+  (shell/root) diikat untuk membuat layar kedua dan menyuntik input hanya ke
+  display kedua.
+- Akar kegagalan layar kedua sebelumnya: flag `VIRTUAL_DISPLAY_FLAG_PUBLIC`
+  memicu izin screen-sharing (`ADD_MIRROR_DISPLAY`/`CAPTURE_VIDEO_OUTPUT`).
+  Jalur aplikasi biasa sekarang `OWN_CONTENT_ONLY|PRESENTATION`; jalur utama
+  lewat UserService Shizuku mencoba flag publik lebih dulu.
+- Belum terbukti di perangkat sampai uji di Redmi 12C: pop-up izin Shizuku,
+  layar kedua aktif, input hanya display kedua, panel disembunyikan bridge
+  tetap jalan, STOP membersihkan display.

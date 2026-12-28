@@ -1,6 +1,11 @@
 package com.kerenpandi.musemanager;
 
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.Context;
+import android.content.Intent;
 import android.os.Build;
 import android.util.Base64;
 import java.io.BufferedReader;
@@ -83,12 +88,12 @@ public final class AndroidControlBridge {
             socket.bind(new InetSocketAddress(PORT), 8);
             serverSocket = socket;
             running = true;
-            pairingCode = auth.isPaired() ? "" : auth.beginPairing();
+            auth.ensureLocalToken(); pairingCode = "";
             serverThread = new Thread(this::acceptLoop, "muse-bridge-tls");
             serverThread.setDaemon(true);
             serverThread.start();
             displays.start();
-            audit.log("bridge HTTPS start port=" + PORT + " pairing=" + (pairingCode.isEmpty() ? "sudah paired" : "kode aktif"));
+            audit.log("bridge HTTPS start port=" + PORT + " pairing=otomatis lokal"); showWorkNotification();
             return statusJson();
         } catch (Exception e) {
             running = false;
@@ -99,8 +104,49 @@ public final class AndroidControlBridge {
         }
     }
 
+    /** Satu tap pengguna: bridge hidup, pairing otomatis, layar kedua aktif, Muse dibuka di sana. */
+    public synchronized JSONObject startWork() {
+        JSONObject out = start();
+        if (!running) return out;
+        ShizukuHelper shizuku = ShizukuHelper.get(context, audit);
+        shizuku.initListeners();
+        if (shizuku.granted() && !shizuku.userServiceBound()) {
+            // Ikat UserService dulu, baru buat layar kedua lewat shell.
+            shizuku.bindUserService(() -> {
+                synchronized (AndroidControlBridge.this) {
+                    JSONObject display = displays.start();
+                    if (display.optBoolean("active")) displays.launch(context.getPackageName());
+                    showWorkNotification();
+                }
+            });
+            // Jaga-jaga bind lambat/gagal: sesudah 4 detik tetap coba jalur biasa.
+            new Thread(() -> {
+                try { Thread.sleep(4000); } catch (Exception ignored) {}
+                synchronized (AndroidControlBridge.this) {
+                    if (running && !displays.isActive()) {
+                        JSONObject display = displays.start();
+                        if (display.optBoolean("active")) displays.launch(context.getPackageName());
+                        showWorkNotification();
+                    }
+                }
+            }, "muse-bridge-display-fallback").start();
+        } else {
+            JSONObject display = displays.start();
+            if (display.optBoolean("active")) {
+                displays.launch(context.getPackageName());
+            }
+            showWorkNotification();
+        }
+        return statusJson();
+    }
+
+    public ShizukuHelper shizuku() {
+        return ShizukuHelper.get(context, audit);
+    }
+
     public synchronized void stop() {
         running = false;
+        hideWorkNotification();
         pairingCode = "";
         try { if (serverSocket != null) serverSocket.close(); } catch (Exception ignored) {}
         serverSocket = null;
@@ -143,6 +189,51 @@ public final class AndroidControlBridge {
             out.put("claudeRuntimeIntegration", "not_verified_no_custom_tool_connector");
         } catch (Exception ignored) {}
         return out;
+    }
+
+    private static final String CHANNEL = "muse_bridge_work";
+    private static final int NOTIF_ID = 8765;
+
+    private void showWorkNotification() {
+        try {
+            NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            if (Build.VERSION.SDK_INT >= 26) {
+                nm.createNotificationChannel(new NotificationChannel(
+                        CHANNEL, "Muse layar kedua", NotificationManager.IMPORTANCE_LOW));
+            }
+            Intent stopIntent = new Intent(context, MuseWebActivity.class);
+            stopIntent.putExtra("bridge_stop", true);
+            stopIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            PendingIntent stopPi = PendingIntent.getActivity(context, 1, stopIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            Intent openIntent = new Intent(context, MuseWebActivity.class);
+            openIntent.putExtra("bridge_open", true);
+            openIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            PendingIntent openPi = PendingIntent.getActivity(context, 2, openIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            Notification.Builder builder = Build.VERSION.SDK_INT >= 26
+                    ? new Notification.Builder(context, CHANNEL)
+                    : new Notification.Builder(context);
+            Notification notification = builder
+                    .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                    .setContentTitle("Muse sedang kerja")
+                    .setContentText(displays.isActive()
+                            ? "Layar kedua aktif. Layar utama bebas kamu pakai."
+                            : "Bridge aktif. Layar kedua belum aktif.")
+                    .setOngoing(true)
+                    .setContentIntent(openPi)
+                    .addAction(android.R.drawable.ic_menu_close_clear_cancel, "STOP", stopPi)
+                    .build();
+            nm.notify(NOTIF_ID, notification);
+        } catch (Exception ignored) {}
+    }
+
+    private void hideWorkNotification() {
+        try {
+            NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) nm.cancel(NOTIF_ID);
+        } catch (Exception ignored) {}
     }
 
     private void acceptLoop() {

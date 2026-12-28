@@ -35,6 +35,8 @@ public final class SecondaryDisplayManager {
     private volatile String lastError = "";
     private volatile String launchedPackage = "";
     private volatile boolean launchVerified;
+    private volatile int externalDisplayId = -1;
+    private volatile boolean viaShizuku;
 
     public SecondaryDisplayManager(Context context, BridgeAuditLogger audit) {
         this.context = context.getApplicationContext();
@@ -49,13 +51,41 @@ public final class SecondaryDisplayManager {
             }
             releaseLocked();
             imageReader = ImageReader.newInstance(WIDTH, HEIGHT, PixelFormat.RGBA_8888, 2);
+            // Jalur utama: UserService Shizuku (shell) membuat layar kedua publik.
+            ShizukuHelper shizuku = ShizukuHelper.get(context, audit);
+            if (shizuku.userServiceBound()) {
+                int id = shizuku.createDisplayViaService(
+                        imageReader.getSurface(), WIDTH, HEIGHT, DENSITY_DPI);
+                if (id > 0) {
+                    externalDisplayId = id;
+                    viaShizuku = true;
+                    lastError = "";
+                    audit.log("secondary display via Shizuku id=" + id);
+                    return status();
+                }
+            }
             imageReader.setOnImageAvailableListener(reader -> capture(reader), main);
             DisplayManager dm = (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
-            int flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC
-                    | DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION;
-            virtualDisplay = dm.createVirtualDisplay(
-                    "Muse Secondary Display", WIDTH, HEIGHT, DENSITY_DPI,
-                    imageReader.getSurface(), flags);
+            // OWN_CONTENT_ONLY|PRESENTATION: layar kedua isi sendiri, bukan
+            // screen-sharing/mirror. Flag PUBLIC memicu izin
+            // ADD_MIRROR_DISPLAY/CAPTURE_VIDEO_OUTPUT (SecurityException di ROM ini).
+            int[] flagSets = {
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
+                        | DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY,
+                0
+            };
+            Exception last = null;
+            for (int flags : flagSets) {
+                try {
+                    virtualDisplay = dm.createVirtualDisplay(
+                            "Muse Secondary Display", WIDTH, HEIGHT, DENSITY_DPI,
+                            imageReader.getSurface(), flags);
+                    if (virtualDisplay != null) break;
+                } catch (Exception e) { last = e; virtualDisplay = null; }
+            }
+            if (virtualDisplay == null && last != null) throw last;
             if (virtualDisplay == null) throw new IllegalStateException("createVirtualDisplay mengembalikan null");
             lastError = "";
             audit.log("secondary display dibuat id=" + virtualDisplay.getDisplay().getDisplayId());
@@ -94,14 +124,22 @@ public final class SecondaryDisplayManager {
     }
 
     public int displayId() {
+        if (externalDisplayId > 0) return externalDisplayId;
         Display d = display();
         return d == null ? -1 : d.getDisplayId();
     }
 
     public boolean isActive() {
+        if (externalDisplayId > 0) {
+            DisplayManager dm = (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
+            Display d = dm == null ? null : dm.getDisplay(externalDisplayId);
+            return d != null && d.getState() != Display.STATE_OFF;
+        }
         Display d = display();
         return d != null && d.getState() != Display.STATE_OFF;
     }
+
+    public boolean viaShizuku() { return viaShizuku; }
 
     public Bitmap preview() { return preview; }
 
@@ -144,6 +182,11 @@ public final class SecondaryDisplayManager {
     }
 
     private void releaseLocked() {
+        if (externalDisplayId > 0) {
+            try { ShizukuHelper.get(context, audit).releaseDisplayViaService(); } catch (Exception ignored) {}
+        }
+        externalDisplayId = -1;
+        viaShizuku = false;
         try { if (virtualDisplay != null) virtualDisplay.release(); } catch (Exception ignored) {}
         virtualDisplay = null;
         try { if (imageReader != null) imageReader.close(); } catch (Exception ignored) {}
@@ -157,6 +200,10 @@ public final class SecondaryDisplayManager {
         JSONObject out = new JSONObject();
         try {
             Display d = display();
+            if (d == null && externalDisplayId > 0) {
+                DisplayManager dm = (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
+                d = dm == null ? null : dm.getDisplay(externalDisplayId);
+            }
             out.put("ok", true);
             out.put("active", isActive());
             out.put("displayId", displayId());
@@ -166,6 +213,7 @@ public final class SecondaryDisplayManager {
             out.put("launchVerified", launchVerified);
             out.put("lastError", lastError);
             out.put("mainDisplayTouched", false);
+            out.put("viaShizuku", viaShizuku);
         } catch (Exception ignored) {}
         return out;
     }
@@ -173,12 +221,27 @@ public final class SecondaryDisplayManager {
     public JSONObject shizukuStatus() {
         JSONObject out = new JSONObject();
         try {
-            boolean installed = true;
+            boolean installed = false;
             String version = "";
+            PackageManager pm = context.getPackageManager();
             try {
-                version = context.getPackageManager().getPackageInfo("moe.shizuku.privileged.api", 0).versionName;
+                version = pm.getPackageInfo("moe.shizuku.privileged.api", 0).versionName;
+                installed = true;
             } catch (PackageManager.NameNotFoundException e) {
-                installed = false;
+                // Android 11+ package visibility menyembunyikan paket Shizuku dari
+                // getPackageInfo; izin API_V23 + intent manager tetap terdeteksi.
+                try {
+                    pm.getPermissionInfo("moe.shizuku.manager.permission.API_V23", 0);
+                    installed = true;
+                } catch (Exception ignored) {}
+                if (!installed) {
+                    try {
+                        Intent probe = new Intent("moe.shizuku.privileged.api.action.REQUEST_PERMISSION");
+                        probe.setPackage("moe.shizuku.privileged.api");
+                        installed = pm.resolveActivity(probe, 0) != null
+                                || pm.resolveContentProvider("moe.shizuku.privileged.api.shizuku", 0) != null;
+                    } catch (Exception ignored) {}
+                }
             }
             boolean apiPresent = true;
             try { Class.forName("rikka.shizuku.Shizuku"); }
@@ -186,10 +249,17 @@ public final class SecondaryDisplayManager {
             out.put("installed", installed);
             out.put("version", version == null ? "" : version);
             out.put("apiDependencyPresent", apiPresent);
-            out.put("binderAvailable", false);
-            out.put("note", apiPresent
-                    ? "API Shizuku terdeteksi; binder belum diikat pada build ini."
-                    : "Shizuku terpasang/tidak terdeteksi, tetapi dependensi API + provider manifest belum ada di workflow build saat ini, jadi UserService belum bisa diikat. Input tidak dialihkan ke layar utama.");
+            JSONObject helper = ShizukuHelper.get(context, audit).statusJson(installed);
+            out.put("binderAvailable", helper.optBoolean("binderAvailable"));
+            out.put("granted", helper.optBoolean("granted"));
+            out.put("userServiceBound", helper.optBoolean("userServiceBound"));
+            out.put("state", helper.optString("state"));
+            out.put("uid", helper.optInt("uid", -1));
+            out.put("note", !installed
+                    ? "Shizuku tidak terpasang."
+                    : apiPresent
+                    ? "Shizuku terpasang; binder belum diikat pada build ini."
+                    : "Shizuku terpasang. Binder/UserService butuh dependensi API + provider di manifest (workflow build), jadi input sistem belum bisa lewat Shizuku. Input tidak dialihkan ke layar utama.");
         } catch (Exception ignored) {}
         return out;
     }

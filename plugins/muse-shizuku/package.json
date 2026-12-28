@@ -1,0 +1,11 @@
+{
+  "name": "muse-shizuku-plugin",
+  "version": "1.0.0",
+  "description": "Registers Muse Manager with Shizuku (provider + API) via Capacitor manifest merging",
+  "main": "index.js",
+  "capacitor": {
+    "android": {
+      "src": "android"
+    }
+  }
+}
