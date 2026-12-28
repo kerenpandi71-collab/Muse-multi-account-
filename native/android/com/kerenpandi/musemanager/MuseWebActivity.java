@@ -2,7 +2,6 @@ package com.kerenpandi.musemanager;
 
 import android.app.Activity;
 import android.os.Bundle;
-import android.view.GestureDetector;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -22,6 +21,7 @@ import androidx.webkit.WebViewFeature;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Locale;
 
 public class MuseWebActivity extends Activity {
@@ -31,12 +31,14 @@ public class MuseWebActivity extends Activity {
     private static final String MUSE_URL = "https://muse.ai/";
     private final ArrayList<Integer> profileIds = new ArrayList<>();
     private final ArrayList<String> profileLabels = new ArrayList<>();
+    private final HashMap<Integer, WebView> profileViews = new HashMap<>();
     private int currentIndex = 0;
-    private WebView webView;
     private LinearLayout root;
     private LinearLayout chipRow;
+    private LinearLayout webContainer;
     private TextView titleView;
-    private GestureDetector gestureDetector;
+    private TextView statusView;
+    private HorizontalScrollView profileScroller;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -57,7 +59,7 @@ public class MuseWebActivity extends Activity {
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.WHITE);
-        root.setFitsSystemWindows(true);
+        root.setFocusableInTouchMode(true);
 
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.VERTICAL);
@@ -66,45 +68,58 @@ public class MuseWebActivity extends Activity {
 
         LinearLayout titleRow = new LinearLayout(this);
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        Button previous = new Button(this);
+        previous.setText("‹");
+        previous.setTextSize(23);
+        previous.setTextColor(Color.WHITE);
+        previous.setAllCaps(false);
+        previous.setPadding(0, 0, 0, 0);
+        previous.setMinWidth(dp(42));
+        previous.setOnClickListener(v -> selectProfile(currentIndex - 1));
+        titleRow.addView(previous, new LinearLayout.LayoutParams(dp(42), dp(40)));
+
         titleView = new TextView(this);
         titleView.setTextColor(Color.WHITE);
         titleView.setTextSize(14);
         titleView.setTypeface(null, android.graphics.Typeface.BOLD);
-        titleRow.addView(titleView, new LinearLayout.LayoutParams(0, dp(36), 1));
-        TextView hint = new TextView(this);
-        hint.setText("GESER ↔");
-        hint.setTextColor(Color.rgb(184, 166, 255));
-        hint.setTextSize(10);
-        titleRow.addView(hint);
+        titleView.setGravity(Gravity.CENTER_VERTICAL);
+        titleRow.addView(titleView, new LinearLayout.LayoutParams(0, dp(40), 1));
+
+        Button next = new Button(this);
+        next.setText("›");
+        next.setTextSize(23);
+        next.setTextColor(Color.WHITE);
+        next.setAllCaps(false);
+        next.setPadding(0, 0, 0, 0);
+        next.setMinWidth(dp(42));
+        next.setOnClickListener(v -> selectProfile(currentIndex + 1));
+        titleRow.addView(next, new LinearLayout.LayoutParams(dp(42), dp(40)));
         header.addView(titleRow);
 
-        HorizontalScrollView scroller = new HorizontalScrollView(this);
-        scroller.setHorizontalScrollBarEnabled(false);
+        profileScroller = new HorizontalScrollView(this);
+        profileScroller.setHorizontalScrollBarEnabled(true);
+        profileScroller.setFillViewport(false);
+        profileScroller.setClipToPadding(false);
+        profileScroller.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
         chipRow = new LinearLayout(this);
         chipRow.setOrientation(LinearLayout.HORIZONTAL);
-        scroller.addView(chipRow);
-        header.addView(scroller, new LinearLayout.LayoutParams(-1, dp(42)));
+        profileScroller.addView(chipRow, new HorizontalScrollView.LayoutParams(-2, dp(46)));
+        header.addView(profileScroller, new LinearLayout.LayoutParams(-1, dp(46)));
+
+        statusView = new TextView(this);
+        statusView.setTextColor(Color.rgb(184, 166, 255));
+        statusView.setTextSize(10);
+        statusView.setText("Pilih profil untuk berpindah akun");
+        header.addView(statusView);
+
         root.addView(header, new LinearLayout.LayoutParams(-1, -2));
-
+        webContainer = new LinearLayout(this);
+        webContainer.setOrientation(LinearLayout.VERTICAL);
+        root.addView(webContainer, new LinearLayout.LayoutParams(-1, 0, 1f));
         setContentView(root);
-        rebuildProfileChips();
-        gestureDetector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
-            @Override
-            public boolean onFling(MotionEvent e1, MotionEvent e2, float velocityX, float velocityY) {
-                if (Math.abs(e2.getX() - e1.getX()) > dp(70) && Math.abs(velocityX) > dp(250)) {
-                    if (e2.getX() < e1.getX()) selectProfile(currentIndex + 1);
-                    else selectProfile(currentIndex - 1);
-                    return true;
-                }
-                return false;
-            }
-        });
 
-        if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-            showMessage("Multi-Profile belum didukung", "Perbarui Android System WebView agar setiap akun memiliki sesi terpisah. Demi keamanan, aplikasi tidak akan membuka akun dalam sesi bersama.");
-            return;
-        }
-        createProfileWebView();
+        rebuildProfileChips();
+        showSelectedProfile();
     }
 
     private void readProfiles(String json, int fallbackId, String fallbackLabel) {
@@ -114,12 +129,12 @@ public class MuseWebActivity extends Activity {
                 JSONObject item = array.optJSONObject(i);
                 if (item == null) continue;
                 int id = item.optInt("id", -1);
-                if (id < 1 || id > 100) continue;
+                if (id < 1 || id > 100 || profileIds.contains(id)) continue;
                 profileIds.add(id);
                 profileLabels.add(item.optString("label", "Profil " + id));
             }
         } catch (Exception ignored) { }
-        if (profileIds.isEmpty()) {
+        if (profileIds.isEmpty() && fallbackId >= 1 && fallbackId <= 100) {
             profileIds.add(fallbackId);
             profileLabels.add(fallbackLabel);
         }
@@ -133,13 +148,15 @@ public class MuseWebActivity extends Activity {
             chip.setAllCaps(false);
             chip.setText(profileLabels.get(i));
             chip.setTextSize(11);
-            chip.setMinHeight(dp(36));
-            chip.setMinimumHeight(dp(36));
-            chip.setPadding(dp(10), 0, dp(10), 0);
+            chip.setMinHeight(dp(40));
+            chip.setMinimumHeight(dp(40));
+            chip.setPadding(dp(12), 0, dp(12), 0);
+            chip.setFocusable(true);
+            chip.setClickable(true);
             chip.setTextColor(i == currentIndex ? Color.WHITE : Color.rgb(205, 207, 220));
             chip.setBackgroundTintList(android.content.res.ColorStateList.valueOf(
                 i == currentIndex ? Color.rgb(112, 79, 226) : Color.rgb(39, 44, 59)));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, dp(36));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, dp(40));
             lp.setMargins(0, 0, dp(7), 0);
             chipRow.addView(chip, lp);
             chip.setOnClickListener(v -> selectProfile(index));
@@ -147,29 +164,50 @@ public class MuseWebActivity extends Activity {
         if (titleView != null && currentIndex < profileLabels.size()) {
             titleView.setText(profileLabels.get(currentIndex) + "  ·  Muse AI");
         }
+        if (currentIndex < profileLabels.size() && profileScroller != null) {
+            profileScroller.post(() -> {
+                View selected = chipRow.getChildAt(currentIndex);
+                if (selected != null) profileScroller.smoothScrollTo(Math.max(0, selected.getLeft() - dp(70)), 0);
+            });
+        }
     }
 
     private void selectProfile(int index) {
         if (index < 0 || index >= profileIds.size() || index == currentIndex) return;
         currentIndex = index;
         rebuildProfileChips();
-        if (webView != null) {
-            if (webView.getParent() instanceof ViewGroup) ((ViewGroup) webView.getParent()).removeView(webView);
-            webView.destroy();
-            webView = null;
-        }
-        createProfileWebView();
+        showSelectedProfile();
     }
 
-    private void createProfileWebView() {
+    private void showSelectedProfile() {
         int profileId = profileIds.get(currentIndex);
+        WebView selected = profileViews.get(profileId);
+        if (selected == null) {
+            selected = createProfileWebView(profileId);
+            if (selected == null) return;
+            profileViews.put(profileId, selected);
+        }
+        if (selected.getParent() instanceof ViewGroup) {
+            ((ViewGroup) selected.getParent()).removeView(selected);
+        }
+        webContainer.removeAllViews();
+        webContainer.addView(selected, new LinearLayout.LayoutParams(-1, -1));
+        statusView.setText("Akun aktif: " + profileLabels.get(currentIndex) + "  ·  Geser daftar akun di atas");
+    }
+
+    private WebView createProfileWebView(int profileId) {
         WebView web = new WebView(this);
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+            web.destroy();
+            showUnsupportedMessage();
+            return null;
+        }
         try {
             WebViewCompat.setProfile(web, String.format(Locale.US, "muse_profile_%03d", profileId));
         } catch (Exception error) {
             web.destroy();
-            showMessage("Sesi profil tidak tersedia", "WebView gagal membuka sesi terpisah untuk akun ini. Perbarui Android System WebView lalu coba lagi.");
-            return;
+            showUnsupportedMessage();
+            return null;
         }
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setDomStorageEnabled(true);
@@ -177,22 +215,18 @@ public class MuseWebActivity extends Activity {
         web.getSettings().setJavaScriptCanOpenWindowsAutomatically(false);
         web.setWebViewClient(new WebViewClient());
         web.setWebChromeClient(new WebChromeClient());
-        web.setOnTouchListener((v, event) -> {
-            gestureDetector.onTouchEvent(event);
-            return false;
-        });
-        root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1f));
-        webView = web;
         web.loadUrl(MUSE_URL);
+        return web;
     }
 
-    private void showMessage(String title, String message) {
+    private void showUnsupportedMessage() {
+        webContainer.removeAllViews();
         TextView body = new TextView(this);
-        body.setText(title + "\n\n" + message);
+        body.setText("Fitur sesi akun terpisah belum didukung Android System WebView pada perangkat ini. Perbarui Android System WebView dari sumber resmi perangkat, lalu buka kembali aplikasi. Pemilih akun di atas tetap bisa digunakan, tetapi sesi terisolasi tidak dapat dijamin pada versi WebView ini.");
         body.setTextSize(15);
         body.setTextColor(Color.rgb(35, 38, 49));
         body.setPadding(dp(22), dp(24), dp(22), dp(24));
-        root.addView(body, new LinearLayout.LayoutParams(-1, -2));
+        webContainer.addView(body, new LinearLayout.LayoutParams(-1, -2));
     }
 
     private int dp(float value) {
@@ -202,19 +236,20 @@ public class MuseWebActivity extends Activity {
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
-        if (webView != null && webView.canGoBack()) webView.goBack();
+        WebView active = profileViews.get(profileIds.get(currentIndex));
+        if (active != null && active.canGoBack()) active.goBack();
         else super.onBackPressed();
     }
 
     @Override
     protected void onDestroy() {
-        if (webView != null) {
-            if (webView.getParent() instanceof ViewGroup) {
-                ((ViewGroup) webView.getParent()).removeView(webView);
+        for (WebView web : profileViews.values()) {
+            if (web.getParent() instanceof ViewGroup) {
+                ((ViewGroup) web.getParent()).removeView(web);
             }
-            webView.destroy();
-            webView = null;
+            web.destroy();
         }
+        profileViews.clear();
         super.onDestroy();
     }
 }
