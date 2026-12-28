@@ -85,6 +85,7 @@ public class MuseWebActivity extends Activity {
     private TextView loadingTitle;
     private TextView networkView;
     private final Set<Integer> loadedProfiles = new HashSet<>();
+    private final Set<Integer> failedProfiles = new HashSet<>();
     private ConnectivityManager connectivityManager;
     private ConnectivityManager.NetworkCallback networkCallback;
     private TextView titleView;
@@ -332,13 +333,18 @@ public class MuseWebActivity extends Activity {
             }
             @Override public void onReceivedError(WebView view, android.webkit.WebResourceRequest request, android.webkit.WebResourceError error) {
                 super.onReceivedError(view, request, error);
-                if (request.isForMainFrame() && profileIds.get(currentIndex) == profileId) {
-                    if (loadingTitle != null) loadingTitle.setText(getNetworkDescription() + " · Muse AI belum dapat dimuat. Periksa koneksi lalu coba lagi.");
-                    if (loadingOverlay.getParent() == null && contentFrame.getChildCount() > 0) contentFrame.addView(loadingOverlay, new FrameLayout.LayoutParams(-1, -1));
+                if (request.isForMainFrame()) {
+                    failedProfiles.add(profileId);
+                    loadedProfiles.remove(profileId);
+                    if (profileIds.get(currentIndex) == profileId) {
+                        if (loadingTitle != null) loadingTitle.setText("Koneksi ke Muse AI terputus atau terlalu lama. Periksa internet, lalu tekan Coba lagi.");
+                        if (loadingOverlay.getParent() == null) contentFrame.addView(loadingOverlay, new FrameLayout.LayoutParams(-1, -1));
+                    }
                 }
             }
             @Override public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
+                if (failedProfiles.contains(profileId)) return;
                 loadedProfiles.add(profileId);
                 if (profileIds.get(currentIndex) == profileId) hideLoadingOverlay();
                 view.evaluateJavascript("(function(){if(window.__museDownloadHook)return;window.__museDownloadHook=true;document.addEventListener('click',function(e){var a=e.target&&e.target.closest?e.target.closest('a[download],a[href^=\"blob:\"],a[href^=\"data:\"]'):null;if(!a)return;var h=a.href||'';if(h.indexOf('blob:')===0||h.indexOf('data:')===0){e.preventDefault();fetch(h).then(function(r){return r.blob()}).then(function(b){var f=new FileReader();f.onload=function(){window.MuseDownloadBridge.save(f.result,a.download||'muse-download',b.type||'application/octet-stream')};f.readAsDataURL(b)}).catch(function(){});}},true)})()", null);
@@ -376,8 +382,7 @@ public class MuseWebActivity extends Activity {
                 super.onProgressChanged(view, progress);
                 if (profileIds.get(currentIndex) == profileId && !loadedProfiles.contains(profileId)) {
                     if (loadingTitle != null) loadingTitle.setText("Memuat Muse AI · " + progress + "%");
-                    if (progress >= 100) hideLoadingOverlay();
-                }
+                 }
             }
         });
         web.setDownloadListener(new DownloadListener() {
@@ -493,8 +498,13 @@ public class MuseWebActivity extends Activity {
         retry.setText("Coba lagi");
         retry.setAllCaps(false);
         retry.setOnClickListener(v -> {
-            WebView active = profileViews.get(profileIds.get(currentIndex));
-            if (active != null) active.reload();
+            int id = profileIds.get(currentIndex);
+            WebView active = profileViews.get(id);
+            failedProfiles.remove(id);
+            loadedProfiles.remove(id);
+            updateLoadingMessage();
+            if (loadingOverlay.getParent() == null) contentFrame.addView(loadingOverlay, new FrameLayout.LayoutParams(-1, -1));
+            if (active != null) active.loadUrl(MUSE_URL);
         });
         LinearLayout.LayoutParams retryLp = new LinearLayout.LayoutParams(-2, dp(44));
         retryLp.topMargin = dp(18);
