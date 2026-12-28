@@ -101,12 +101,14 @@ public class MuseWebActivity extends Activity {
     private String pendingBackupPassword;
     private static final int FILE_CHOOSER_REQUEST = 7314;
     private static final int MEDIA_CAPTURE_REQUEST = 7317;
+    private static final int NOTIFICATION_PERMISSION_REQUEST = 7318;
     private ValueCallback<Uri[]> pendingFileChooser;
     private Uri pendingCaptureUri;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        requestNotificationPermission();
         int requestedId = getIntent().getIntExtra(EXTRA_PROFILE_ID, -1);
         String requestedLabel = getIntent().getStringExtra(EXTRA_PROFILE_LABEL);
         if (requestedLabel == null) requestedLabel = "Profil";
@@ -235,6 +237,21 @@ public class MuseWebActivity extends Activity {
         showSelectedProfile();
     }
 
+    private void requestNotificationPermission() {
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, NOTIFICATION_PERMISSION_REQUEST);
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == NOTIFICATION_PERMISSION_REQUEST &&
+                (grantResults.length == 0 || grantResults[0] != android.content.pm.PackageManager.PERMISSION_GRANTED)) {
+            Toast.makeText(this, "Izin notifikasi belum diberikan. Aktifkan notifikasi Muse Manager di Pengaturan agar progres unduhan tampil.", Toast.LENGTH_LONG).show();
+        }
+    }
     private void readProfiles(String json, int fallbackId, String fallbackLabel) {
         try {
             JSONArray array = new JSONArray(json == null ? "[]" : json);
