@@ -403,7 +403,7 @@ public class MuseWebActivity extends Activity {
                 if (failedProfiles.contains(profileId)) return;
                 loadedProfiles.add(profileId);
                 if (profileIds.get(currentIndex) == profileId) hideLoadingOverlay();
-                view.evaluateJavascript("(function(){if(window.__museDownloadHook)return;window.__museDownloadHook=true;document.addEventListener('click',function(e){var a=e.target&&e.target.closest?e.target.closest('a[download],a[href^=\"blob:\"],a[href^=\"data:\"]'):null;if(!a)return;var h=a.href||'';if(h.indexOf('blob:')===0||h.indexOf('data:')===0){e.preventDefault();fetch(h).then(function(r){return r.blob()}).then(async function(b){var id=window.MuseDownloadBridge.start(a.download||'muse-download',b.type||'application/octet-stream');if(!id)throw new Error('Gagal membuat file');var reader=b.stream().getReader();while(true){var part=await reader.read();if(part.done)break;var bytes=part.value;for(var off=0;off<bytes.length;off+=196608){var chunk=bytes.subarray(off,Math.min(off+196608,bytes.length));var bin='';for(var i=0;i<chunk.length;i++)bin+=String.fromCharCode(chunk[i]);if(!window.MuseDownloadBridge.write(id,btoa(bin)))throw new Error('Gagal menulis bagian file');}}window.MuseDownloadBridge.finish(id);}).catch(function(err){console.error('Muse download failed',err);});}},true)})()", null);
+                view.evaluateJavascript("(function(){if(window.__museDownloadHook)return;window.__museDownloadHook=true;document.addEventListener('click',function(e){var a=e.target&&e.target.closest?e.target.closest('a[download],a[href^=\"blob:\"],a[href^=\"data:\"]'):null;if(!a)return;var h=a.href||'';if(h.indexOf('blob:')===0||h.indexOf('data:')===0){e.preventDefault();fetch(h).then(function(r){return r.blob()}).then(async function(b){var id=window.MuseDownloadBridge.start(a.download||'muse-download',b.type||'application/octet-stream',b.size);if(!id)throw new Error('Gagal membuat file');var reader=b.stream().getReader();while(true){var part=await reader.read();if(part.done)break;var bytes=part.value;for(var off=0;off<bytes.length;off+=196608){var chunk=bytes.subarray(off,Math.min(off+196608,bytes.length));var bin='';for(var i=0;i<chunk.length;i++)bin+=String.fromCharCode(chunk[i]);if(!window.MuseDownloadBridge.write(id,btoa(bin)))throw new Error('Gagal menulis bagian file');}}window.MuseDownloadBridge.finish(id);}).catch(function(err){console.error('Muse download failed',err);});}},true)})()", null);
                 view.evaluateJavascript("(function(){if(window.__museKeyboardFix)return;window.__museKeyboardFix=true;var schedule=function(){setTimeout(function(){var e=document.activeElement;if(!e)return;var editable=e.matches&&e.matches('textarea,input,[contenteditable=true],[role=textbox]');if(editable&&e.scrollIntoView)e.scrollIntoView({block:'nearest',inline:'nearest',behavior:'smooth'});},180)};document.addEventListener('focusin',schedule,true);if(window.visualViewport)window.visualViewport.addEventListener('resize',schedule);})();", null);
             }
         });
@@ -521,9 +521,12 @@ public class MuseWebActivity extends Activity {
 
     private final HashMap<String, OutputStream> blobStreams = new HashMap<>();
     private final HashMap<String, Uri> blobUris = new HashMap<>();
+    private final HashMap<String, Integer> blobNotificationIds = new HashMap<>();
+    private final HashMap<String, Long> blobExpectedBytes = new HashMap<>();
+    private final HashMap<String, Long> blobWrittenBytes = new HashMap<>();
 
     private class BlobDownloadBridge {
-        @JavascriptInterface public synchronized String start(String fileName, String mimeType) {
+        @JavascriptInterface public synchronized String start(String fileName, String mimeType, long totalBytes) {
             try {
                 String safeName = fileName == null || fileName.trim().isEmpty() ? "muse-download" : fileName;
                 safeName = safeName.replace("/", "_").replace("\\", "_").replace(":", "_");
@@ -538,6 +541,11 @@ public class MuseWebActivity extends Activity {
                 String id = java.util.UUID.randomUUID().toString();
                 blobStreams.put(id, output);
                 blobUris.put(id, uri);
+                blobExpectedBytes.put(id, Math.max(0L, totalBytes));
+                blobWrittenBytes.put(id, 0L);
+                int notificationId = (int)(System.currentTimeMillis() & 0x7fffffff);
+                blobNotificationIds.put(id, notificationId);
+                postBlobProgress(id, safeName, 0, totalBytes <= 0);
                 return id;
             } catch (Exception error) { return ""; }
         }
@@ -545,22 +553,32 @@ public class MuseWebActivity extends Activity {
             try {
                 OutputStream output = blobStreams.get(id);
                 if (output == null) return false;
-                output.write(Base64.decode(chunk, Base64.DEFAULT));
+                byte[] data = Base64.decode(chunk, Base64.DEFAULT);
+                output.write(data);
+                long written = (blobWrittenBytes.containsKey(id) ? blobWrittenBytes.get(id) : 0L) + data.length;
+                blobWrittenBytes.put(id, written);
+                long expected = blobExpectedBytes.containsKey(id) ? blobExpectedBytes.get(id) : 0L;
+                int percent = expected > 0 ? (int)Math.min(99L, (written * 100L) / expected) : 0;
+                postBlobProgress(id, "Unduhan Muse AI", percent, expected <= 0);
                 return true;
             } catch (Exception error) { return false; }
         }
         @JavascriptInterface public synchronized void finish(String id) {
             OutputStream output = blobStreams.remove(id);
             Uri uri = blobUris.remove(id);
+            Integer notificationId = blobNotificationIds.remove(id);
+            blobExpectedBytes.remove(id);
+            blobWrittenBytes.remove(id);
             try {
                 if (output != null) output.close();
                 if (uri != null) {
                     NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
                     String channel = "muse_downloads";
                     if (android.os.Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(new NotificationChannel(channel, "Unduhan Muse AI", NotificationManager.IMPORTANCE_DEFAULT));
-                    Notification.Builder n = android.os.Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(MuseWebActivity.this, channel) : new Notification.Builder(MuseWebActivity.this);
-                    n.setSmallIcon(android.R.drawable.stat_sys_download_done).setContentTitle("Unduhan Muse AI selesai").setContentText("File tersimpan di folder Download").setAutoCancel(true);
-                    nm.notify((int)(System.currentTimeMillis() & 0x7fffffff), n.build());
+                    int nid = notificationId == null ? (int)(System.currentTimeMillis() & 0x7fffffff) : notificationId;
+                    Notification.Builder n = buildDownloadNotification("Unduhan Muse AI selesai", "File tersimpan di folder Download", false);
+                    n.setSmallIcon(android.R.drawable.stat_sys_download_done).setProgress(0, 0, false).setAutoCancel(true);
+                    nm.notify(nid, n.build());
                     runOnUiThread(() -> Toast.makeText(MuseWebActivity.this, "Unduhan selesai · folder Download", Toast.LENGTH_LONG).show());
                 }
             } catch (Exception error) {
@@ -569,6 +587,23 @@ public class MuseWebActivity extends Activity {
         }
     }
 
+    private Notification.Builder buildDownloadNotification(String title, String message, boolean ongoing) {
+        NotificationManager nm = (NotificationManager)getSystemService(Context.NOTIFICATION_SERVICE);
+        String channel = "muse_downloads";
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            nm.createNotificationChannel(new NotificationChannel(channel, "Unduhan Muse AI", NotificationManager.IMPORTANCE_LOW));
+            return new Notification.Builder(this, channel).setSmallIcon(android.R.drawable.stat_sys_download).setContentTitle(title).setContentText(message).setOngoing(ongoing).setOnlyAlertOnce(true);
+        }
+        return new Notification.Builder(this).setSmallIcon(android.R.drawable.stat_sys_download).setContentTitle(title).setContentText(message).setOngoing(ongoing).setOnlyAlertOnce(true);
+    }
+    private synchronized void postBlobProgress(String id, String title, int percent, boolean indeterminate) {
+        Integer nid = blobNotificationIds.get(id);
+        if (nid == null) return;
+        NotificationManager nm = (NotificationManager)getSystemService(Context.NOTIFICATION_SERVICE);
+        Notification.Builder n = buildDownloadNotification(title, percent + "% · Muse AI", true);
+        n.setProgress(100, percent, indeterminate);
+        nm.notify(nid, n.build());
+    }
     private void buildNativeLoadingOverlay() {
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
