@@ -211,6 +211,12 @@ public class MuseWebActivity extends Activity {
         restoreButton.setOnClickListener(v -> showBackupPasswordDialog(false));
         sidebarActions.addView(backupButton, new LinearLayout.LayoutParams(0, dp(42), 1));
         sidebarActions.addView(restoreButton, new LinearLayout.LayoutParams(0, dp(42), 1));
+        Button bridgeButton = new Button(this);
+        bridgeButton.setText("Bridge");
+        bridgeButton.setAllCaps(false);
+        bridgeButton.setTextSize(11);
+        bridgeButton.setOnClickListener(v -> showBridgeDashboard());
+        sidebarActions.addView(bridgeButton, new LinearLayout.LayoutParams(0, dp(42), 1));
         header.addView(sidebarActions);
 
         statusView = new TextView(this);
@@ -235,6 +241,22 @@ public class MuseWebActivity extends Activity {
         registerNetworkMonitor();
         rebuildProfileChips();
         showSelectedProfile();
+    }
+
+    private BridgeDashboard bridgeDashboard;
+    private View bridgeDashboardView;
+
+    private void showBridgeDashboard() {
+        if (bridgeDashboardView != null) return;
+        bridgeDashboard = new BridgeDashboard(this);
+        bridgeDashboardView = bridgeDashboard.buildView(() -> {
+            if (bridgeDashboardView != null && bridgeDashboardView.getParent() instanceof ViewGroup) {
+                ((ViewGroup) bridgeDashboardView.getParent()).removeView(bridgeDashboardView);
+            }
+            bridgeDashboardView = null;
+            bridgeDashboard = null;
+        });
+        contentFrame.addView(bridgeDashboardView, new FrameLayout.LayoutParams(-1, -1));
     }
 
     private void requestNotificationPermission() {
@@ -1005,6 +1027,7 @@ public class MuseWebActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        try { AndroidControlBridge.get(this).stop(); } catch (Exception ignored) {}
         if (pendingFileChooser != null) {
             pendingFileChooser.onReceiveValue(null);
             pendingFileChooser = null;

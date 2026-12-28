@@ -38,3 +38,58 @@ The Muse web app is not this repository's source code. A working end-to-end inte
 - App-specific operations do not steal the primary screen.
 - Primary-display Accessibility fallback is clearly indicated and opt-in.
 - Android 15 / Redmi 12C build succeeds; unsupported capabilities are reported rather than silently emulated.
+
+## Implementation status (2026-12-29)
+
+Implemented in native Android code under `native/android/com/kerenpandi/musemanager/`:
+
+- `AndroidControlBridge` — HTTPS (TLS) server on port 8765, started only from the
+  dashboard. The self-signed certificate is generated on-device; its SHA-256
+  fingerprint is shown in the dashboard for client pinning. No plain HTTP, no shell.
+- `BridgeAuthentication` — explicit pairing with a short-lived one-time code;
+  issued tokens are stored only as SHA-256 hashes encrypted with an Android
+  Keystore AES-GCM key; revocable; request rate limiting.
+- `BridgeCommandRouter` — allowlisted endpoints only: `POST /v1/pair`,
+  `GET /v1/status`, `POST /v1/stop`, `POST /v1/display/start`,
+  `POST /v1/display/stop`, `POST /v1/launch`, `POST /v1/input`.
+  Every endpoint except pairing requires a Bearer token.
+- `SecondaryDisplayManager` — official `DisplayManager.createVirtualDisplay`
+  (720x1280 @320dpi) with an `ImageReader` preview surface; activity launch via
+  `ActivityOptions.setLaunchDisplayId`; cleanup on stop; main display untouched.
+- `SecondaryInputController` — tap/long-press/swipe/scroll/key/text with an
+  explicit target displayId, validated to never be display 0 and to match the
+  active secondary display. Injection is attempted via `InputManager`; without
+  system permission or a Shizuku UserService the honest result is `unsupported`.
+  Input is never redirected to the main display.
+- `BridgeAuditLogger` — bounded audit log, secrets redacted.
+- `BridgeDashboard` — native dashboard (sidebar "Bridge" button): bridge/auth/
+  Shizuku/secondary-display/input status, Start, STOP, Revoke Pairing, pairing
+  code, certificate fingerprint, preview toggle, activity log.
+
+### Honest limitations
+
+- Shizuku binder/UserService is **not** bound in this build: the current GitHub
+  Actions workflow generates the Capacitor Android project and only copies native
+  Java files, so there is no Shizuku API dependency or manifest provider yet.
+  The dashboard reports this instead of pretending. Adding the Shizuku API
+  dependency + `ShizukuProvider` manifest entry (workflow change) is the next
+  step for privileged input injection.
+- Independent input is therefore **not claimed proven** until tested on the
+  Redmi 12C; failures surface as `unsupported`, never as main-display fallback.
+- Activity launch to the virtual display is reported `launched_unverified`
+  when the ROM provides no way to verify another app's task placement.
+- Muse runtime integration remains unverified: no supported custom-tool/API
+  connector has been confirmed, so no fake integration is shipped. A client
+  that can pin the certificate fingerprint and present the pairing token can
+  call the endpoints above; cloud Muse cannot be assumed to reach a private
+  Tailscale address — use an authenticated HTTPS relay for remote access.
+
+### Pairing instructions
+
+1. Open Muse Manager, tap **Profil** then **Bridge**, tap **Start**.
+2. Note the pairing code (valid 5 minutes, one use) and certificate fingerprint.
+3. `POST https://<phone-ip>:8765/v1/pair` with JSON `{"pairingCode":"..."}`,
+   pinning the shown fingerprint; store the returned token securely.
+4. Call `GET /v1/status` with `Authorization: Bearer <token>`.
+5. `POST /v1/stop` or the dashboard STOP button stops the bridge and releases
+   the secondary display. Revoke Pairing invalidates the token immediately.

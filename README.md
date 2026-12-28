@@ -10,6 +10,7 @@ Dashboard lokal untuk mengelola hingga 100 profil Muse. Login dilakukan manual m
 - Ekspor/impor cadangan JSON
 - Tema gelap/terang dan layout responsif
 - PWA installable
+- Android Control Bridge + layar kedua virtual terisolasi (dashboard native tombol Bridge; pairing token, HTTPS pinning, STOP; lihat docs/ANDROID_CONTROL_BRIDGE.md)
 
 ## Jalankan
 ```bash

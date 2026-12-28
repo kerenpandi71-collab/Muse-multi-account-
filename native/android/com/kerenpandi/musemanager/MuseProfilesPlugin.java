@@ -66,4 +66,21 @@ public class MuseProfilesPlugin extends Plugin {
         call.resolve();
         getActivity().finish();
     }
+
+    @PluginMethod
+    public void bridgeStatus(PluginCall call) {
+        try {
+            org.json.JSONObject status = AndroidControlBridge.get(getContext()).statusJson();
+            com.getcapacitor.JSObject result = com.getcapacitor.JSObject.fromJSONObject(status);
+            call.resolve(result);
+        } catch (Exception e) {
+            call.reject("Status bridge gagal: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void bridgeStop(PluginCall call) {
+        AndroidControlBridge.get(getContext()).stop();
+        call.resolve();
+    }
 }
