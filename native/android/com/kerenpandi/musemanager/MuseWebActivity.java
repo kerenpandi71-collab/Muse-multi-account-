@@ -13,6 +13,7 @@ import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.Window;
 import android.view.WindowManager;
@@ -40,6 +41,8 @@ public class MuseWebActivity extends Activity {
     private TextView titleView;
     private TextView statusView;
     private HorizontalScrollView profileScroller;
+    private Button sidebarToggle;
+    private boolean sidebarVisible = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -70,32 +73,29 @@ public class MuseWebActivity extends Activity {
 
         LinearLayout titleRow = new LinearLayout(this);
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
-        Button previous = new Button(this);
-        previous.setText("‹");
-        previous.setTextSize(23);
-        previous.setTextColor(Color.WHITE);
-        previous.setAllCaps(false);
-        previous.setPadding(0, 0, 0, 0);
-        previous.setMinWidth(dp(42));
-        previous.setOnClickListener(v -> selectProfile(currentIndex - 1));
-        titleRow.addView(previous, new LinearLayout.LayoutParams(dp(42), dp(40)));
-
         titleView = new TextView(this);
         titleView.setTextColor(Color.WHITE);
         titleView.setTextSize(14);
         titleView.setTypeface(null, android.graphics.Typeface.BOLD);
         titleView.setGravity(Gravity.CENTER_VERTICAL);
-        titleRow.addView(titleView, new LinearLayout.LayoutParams(0, dp(40), 1));
+        titleRow.addView(titleView, new LinearLayout.LayoutParams(0, dp(42), 1));
 
-        Button next = new Button(this);
-        next.setText("›");
-        next.setTextSize(23);
-        next.setTextColor(Color.WHITE);
-        next.setAllCaps(false);
-        next.setPadding(0, 0, 0, 0);
-        next.setMinWidth(dp(42));
-        next.setOnClickListener(v -> selectProfile(currentIndex + 1));
-        titleRow.addView(next, new LinearLayout.LayoutParams(dp(42), dp(40)));
+        sidebarToggle = new Button(this);
+        sidebarToggle.setAllCaps(false);
+        sidebarToggle.setText("☰  Profil");
+        sidebarToggle.setTextSize(11);
+        sidebarToggle.setTextColor(Color.WHITE);
+        sidebarToggle.setPadding(dp(15), 0, dp(15), 0);
+        sidebarToggle.setMinHeight(dp(38));
+        sidebarToggle.setMinimumHeight(dp(38));
+        sidebarToggle.setBackground(pillBackground(Color.rgb(112, 79, 226)));
+        sidebarToggle.setOnClickListener(v -> {
+            sidebarVisible = !sidebarVisible;
+            profileScroller.setVisibility(sidebarVisible ? View.VISIBLE : View.GONE);
+            statusView.setVisibility(sidebarVisible ? View.VISIBLE : View.GONE);
+            sidebarToggle.setText(sidebarVisible ? "✕  Tutup" : "☰  Profil");
+        });
+        titleRow.addView(sidebarToggle, new LinearLayout.LayoutParams(-2, dp(38)));
         header.addView(titleRow);
 
         profileScroller = new HorizontalScrollView(this);
@@ -103,17 +103,20 @@ public class MuseWebActivity extends Activity {
         profileScroller.setFillViewport(false);
         profileScroller.setClipToPadding(false);
         profileScroller.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        profileScroller.setVisibility(View.GONE);
         chipRow = new LinearLayout(this);
         chipRow.setOrientation(LinearLayout.HORIZONTAL);
         profileScroller.addView(chipRow, new HorizontalScrollView.LayoutParams(-2, dp(46)));
-        header.addView(profileScroller, new LinearLayout.LayoutParams(-1, dp(46)));
+        LinearLayout.LayoutParams scrollerLp = new LinearLayout.LayoutParams(-1, dp(46));
+        scrollerLp.topMargin = dp(7);
+        header.addView(profileScroller, scrollerLp);
 
         statusView = new TextView(this);
         statusView.setTextColor(Color.rgb(184, 166, 255));
         statusView.setTextSize(10);
         statusView.setText("Pilih profil untuk berpindah akun");
+        statusView.setVisibility(View.GONE);
         header.addView(statusView);
-
         root.addView(header, new LinearLayout.LayoutParams(-1, -2));
         webContainer = new LinearLayout(this);
         webContainer.setOrientation(LinearLayout.VERTICAL);
@@ -230,6 +233,14 @@ public class MuseWebActivity extends Activity {
         body.setTextColor(Color.rgb(35, 38, 49));
         body.setPadding(dp(22), dp(24), dp(22), dp(24));
         webContainer.addView(body, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private android.graphics.drawable.Drawable pillBackground(int color) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(color);
+        shape.setCornerRadius(dp(30));
+        shape.setStroke(dp(1), Color.rgb(150, 128, 255));
+        return shape;
     }
 
     private int dp(float value) {
