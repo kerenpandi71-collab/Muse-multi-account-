@@ -33,6 +33,17 @@ public class MuseProfilesPlugin extends Plugin {
             }
         } catch (Exception ignored) { }
         if (label == null) label = "Profil";
+        if (profiles.length() <= 1) {
+            profiles = new JSONArray();
+            for (int i = 1; i <= 100; i++) {
+                try {
+                    JSONObject item = new JSONObject();
+                    item.put("id", i);
+                    item.put("label", i == (id == null ? -1 : id) ? label : String.format(java.util.Locale.US, "Profil %02d", i));
+                    profiles.put(item);
+                } catch (Exception ignored) { }
+            }
+        }
         if (id == null || id < 1 || id > 100) {
             call.reject("ID profil tidak valid");
             return;
