@@ -54,5 +54,6 @@ public class MuseProfilesPlugin extends Plugin {
         intent.putExtra(MuseWebActivity.EXTRA_PROFILES, profiles.toString());
         getActivity().startActivity(intent);
         call.resolve();
+        getActivity().finish();
     }
 }
