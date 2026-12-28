@@ -335,6 +335,33 @@ public class MuseWebActivity extends Activity {
         if (android.os.Build.VERSION.SDK_INT >= 21) cookieManager.setAcceptThirdPartyCookies(web, true);
         web.addJavascriptInterface(new BlobDownloadBridge(), "MuseDownloadBridge");
         web.setWebViewClient(new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView view, android.webkit.WebResourceRequest request) {
+                if (android.os.Build.VERSION.SDK_INT >= 21 && !request.isForMainFrame()) return false;
+                String url = request.getUrl().toString();
+                if (url.startsWith("http://") || url.startsWith("https://")) return false;
+                try {
+                    Intent intent;
+                    if (url.startsWith("intent://")) {
+                        intent = Intent.parseUri(url, Intent.URI_INTENT_SCHEME);
+                        if (intent.resolveActivity(getPackageManager()) != null) {
+                            startActivity(intent);
+                            return true;
+                        }
+                        String fallback = intent.getStringExtra("browser_fallback_url");
+                        if (fallback != null && (fallback.startsWith("https://") || fallback.startsWith("http://"))) {
+                            view.loadUrl(fallback);
+                            return true;
+                        }
+                    } else {
+                        intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                        if (intent.resolveActivity(getPackageManager()) != null) {
+                            startActivity(intent);
+                            return true;
+                        }
+                    }
+                } catch (Exception ignored) { }
+                return true;
+            }
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
                 super.onPageStarted(view, url, favicon);
                 if (profileIds.get(currentIndex) == profileId && !loadedProfiles.contains(profileId)) updateLoadingMessage();
