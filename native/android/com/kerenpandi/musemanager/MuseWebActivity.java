@@ -289,6 +289,13 @@ public class MuseWebActivity extends Activity {
                 super.onPageStarted(view, url, favicon);
                 if (profileIds.get(currentIndex) == profileId && !loadedProfiles.contains(profileId)) updateLoadingMessage();
             }
+            @Override public void onReceivedError(WebView view, android.webkit.WebResourceRequest request, android.webkit.WebResourceError error) {
+                super.onReceivedError(view, request, error);
+                if (request.isForMainFrame() && profileIds.get(currentIndex) == profileId) {
+                    if (loadingTitle != null) loadingTitle.setText(getNetworkDescription() + " · Muse AI belum dapat dimuat. Periksa koneksi lalu coba lagi.");
+                    if (loadingOverlay.getParent() == null && contentFrame.getChildCount() > 0) contentFrame.addView(loadingOverlay, new FrameLayout.LayoutParams(-1, -1));
+                }
+            }
             @Override public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
                 loadedProfiles.add(profileId);
