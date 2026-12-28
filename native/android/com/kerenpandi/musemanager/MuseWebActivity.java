@@ -1,6 +1,14 @@
 package com.kerenpandi.musemanager;
 
 import android.app.Activity;
+import android.app.DownloadManager;
+import android.content.Context;
+import android.net.Uri;
+import android.webkit.CookieManager;
+import android.webkit.DownloadListener;
+import android.webkit.URLUtil;
+import android.os.Environment;
+import android.widget.Toast;
 import android.os.Bundle;
 import android.view.MotionEvent;
 import android.view.View;
@@ -232,8 +240,45 @@ public class MuseWebActivity extends Activity {
         web.getSettings().setJavaScriptCanOpenWindowsAutomatically(false);
         web.setWebViewClient(new WebViewClient());
         web.setWebChromeClient(new WebChromeClient());
+        web.setDownloadListener(new DownloadListener() {
+            @Override
+            public void onDownloadStart(String url, String userAgent, String contentDisposition,
+                                        String mimeType, long contentLength) {
+                enqueueDownload(url, userAgent, contentDisposition, mimeType);
+            }
+        });
         web.loadUrl(MUSE_URL);
         return web;
+    }
+
+    private void enqueueDownload(String url, String userAgent, String contentDisposition, String mimeType) {
+        try {
+            if (url == null || !(url.startsWith("https://") || url.startsWith("http://"))) {
+                Toast.makeText(this, "Tautan unduhan tidak didukung", Toast.LENGTH_LONG).show();
+                return;
+            }
+            String fileName = URLUtil.guessFileName(url, contentDisposition, mimeType);
+            DownloadManager manager = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+            if (manager == null) {
+                Toast.makeText(this, "Layanan unduhan Android tidak tersedia", Toast.LENGTH_LONG).show();
+                return;
+            }
+            DownloadManager.Request request = new DownloadManager.Request(Uri.parse(url));
+            request.setTitle(fileName);
+            request.setDescription("Muse AI · Menyimpan ke folder Unduhan");
+            request.setMimeType(mimeType == null || mimeType.isEmpty() ? "application/octet-stream" : mimeType);
+            request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+            request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName);
+            request.setAllowedOverMetered(true);
+            request.setAllowedOverRoaming(false);
+            if (userAgent != null && !userAgent.isEmpty()) request.addRequestHeader("User-Agent", userAgent);
+            String cookie = CookieManager.getInstance().getCookie(url);
+            if (cookie != null && !cookie.isEmpty()) request.addRequestHeader("Cookie", cookie);
+            manager.enqueue(request);
+            Toast.makeText(this, "Unduhan dimulai · " + fileName, Toast.LENGTH_LONG).show();
+        } catch (Exception error) {
+            Toast.makeText(this, "Gagal memulai unduhan: " + error.getMessage(), Toast.LENGTH_LONG).show();
+        }
     }
 
     private void showUnsupportedMessage() {
