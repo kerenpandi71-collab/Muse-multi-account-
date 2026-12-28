@@ -2,6 +2,14 @@ package com.kerenpandi.musemanager;
 
 import android.app.Activity;
 import android.app.DownloadManager;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.content.ContentValues;
+import android.provider.MediaStore;
+import android.util.Base64;
+import android.webkit.JavascriptInterface;
+import java.io.OutputStream;
 import android.content.Context;
 import android.net.Uri;
 import android.webkit.CookieManager;
@@ -238,7 +246,13 @@ public class MuseWebActivity extends Activity {
         web.getSettings().setDomStorageEnabled(true);
         web.getSettings().setLoadsImagesAutomatically(true);
         web.getSettings().setJavaScriptCanOpenWindowsAutomatically(false);
-        web.setWebViewClient(new WebViewClient());
+        web.addJavascriptInterface(new BlobDownloadBridge(), "MuseDownloadBridge");
+        web.setWebViewClient(new WebViewClient() {
+            @Override public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                view.evaluateJavascript("(function(){if(window.__museDownloadHook)return;window.__museDownloadHook=true;document.addEventListener('click',function(e){var a=e.target&&e.target.closest?e.target.closest('a[download],a[href^=\"blob:\"],a[href^=\"data:\"]'):null;if(!a)return;var h=a.href||'';if(h.indexOf('blob:')===0||h.indexOf('data:')===0){e.preventDefault();fetch(h).then(function(r){return r.blob()}).then(function(b){var f=new FileReader();f.onload=function(){window.MuseDownloadBridge.save(f.result,a.download||'muse-download',b.type||'application/octet-stream')};f.readAsDataURL(b)}).catch(function(){});}},true)})()", null);
+            }
+        });
         web.setWebChromeClient(new WebChromeClient());
         web.setDownloadListener(new DownloadListener() {
             @Override
@@ -281,6 +295,34 @@ public class MuseWebActivity extends Activity {
         }
     }
 
+    private class BlobDownloadBridge {
+        @JavascriptInterface public void save(String dataUrl, String fileName, String mimeType) {
+            runOnUiThread(() -> saveBlobToDownloads(dataUrl, fileName, mimeType));
+        }
+    }
+    private void saveBlobToDownloads(String dataUrl, String fileName, String mimeType) {
+        String safeName = (fileName == null || fileName.trim().isEmpty() ? "muse-download" : fileName).replaceAll("[\\\\/:*?\"<>|]", "_");
+        String type = mimeType == null || mimeType.isEmpty() ? "application/octet-stream" : mimeType;
+        String channelId = "muse_downloads";
+        try {
+            int comma = dataUrl == null ? -1 : dataUrl.indexOf(',');
+            if (comma < 0) throw new IllegalArgumentException("Data unduhan tidak valid");
+            byte[] bytes = Base64.decode(dataUrl.substring(comma + 1), Base64.DEFAULT);
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.Downloads.DISPLAY_NAME, safeName);
+            values.put(MediaStore.Downloads.MIME_TYPE, type);
+            values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+            Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+            if (uri == null) throw new IllegalStateException("Tidak dapat membuat file di folder Download");
+            try (OutputStream output = getContentResolver().openOutputStream(uri)) { if (output == null) throw new IllegalStateException("Tidak dapat menulis file"); output.write(bytes); }
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (android.os.Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(new NotificationChannel(channelId, "Unduhan Muse AI", NotificationManager.IMPORTANCE_DEFAULT));
+            Notification.Builder n = android.os.Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, channelId) : new Notification.Builder(this);
+            n.setSmallIcon(android.R.drawable.stat_sys_download_done).setContentTitle(safeName).setContentText("Unduhan selesai · folder Download").setAutoCancel(true);
+            nm.notify((int)(System.currentTimeMillis() & 0x7fffffff), n.build());
+            Toast.makeText(this, "Tersimpan di Download · " + safeName, Toast.LENGTH_LONG).show();
+        } catch (Exception error) { Toast.makeText(this, "Unduhan gagal: " + error.getMessage(), Toast.LENGTH_LONG).show(); }
+    }
     private void showUnsupportedMessage() {
         webContainer.removeAllViews();
         TextView body = new TextView(this);
