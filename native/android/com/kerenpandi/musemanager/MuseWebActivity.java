@@ -111,9 +111,13 @@ public class MuseWebActivity extends Activity {
         String requestedLabel = getIntent().getStringExtra(EXTRA_PROFILE_LABEL);
         if (requestedLabel == null) requestedLabel = "Profil";
         readProfiles(getIntent().getStringExtra(EXTRA_PROFILES), requestedId, requestedLabel);
+        android.content.SharedPreferences activePrefs = getSharedPreferences("muse_manager_profiles", MODE_PRIVATE);
+        int savedActiveProfileId = activePrefs.getInt("active_profile_id", -1);
+        int preferredProfileId = savedActiveProfileId > 0 ? savedActiveProfileId : requestedId;
         for (int i = 0; i < profileIds.size(); i++) {
-            if (profileIds.get(i) == requestedId) { currentIndex = i; break; }
+            if (profileIds.get(i) == preferredProfileId) { currentIndex = i; break; }
         }
+        persistActiveProfile();
 
         Window window = getWindow();
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
@@ -285,8 +289,23 @@ public class MuseWebActivity extends Activity {
     private void selectProfile(int index) {
         if (index < 0 || index >= profileIds.size() || index == currentIndex) return;
         currentIndex = index;
+        persistActiveProfile();
         rebuildProfileChips();
         showSelectedProfile();
+    }
+
+    private void persistActiveProfile() {
+        if (profileIds.isEmpty() || currentIndex < 0 || currentIndex >= profileIds.size()) return;
+        getSharedPreferences("muse_manager_profiles", MODE_PRIVATE)
+                .edit()
+                .putInt("active_profile_id", profileIds.get(currentIndex))
+                .apply();
+    }
+
+    @Override
+    protected void onPause() {
+        persistActiveProfile();
+        super.onPause();
     }
 
     private void showSelectedProfile() {
