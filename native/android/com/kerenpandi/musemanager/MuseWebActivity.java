@@ -72,7 +72,7 @@ public class MuseWebActivity extends Activity {
         root.setBackgroundColor(Color.WHITE);
         root.setFocusableInTouchMode(true);
         ViewCompat.setOnApplyWindowInsetsListener(root, (view, insets) -> {
-            android.graphics.Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars()).toPlatformInsets();
+            androidx.core.graphics.Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
             view.setPadding(0, bars.top, 0, bars.bottom);
             return insets;
         });
