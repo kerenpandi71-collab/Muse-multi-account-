@@ -383,6 +383,36 @@ public class MuseWebActivity extends Activity {
                 } catch (Exception ignored) { }
                 return true;
             }
+            @Override public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                int crashedProfileId = profileId;
+                loadedProfiles.remove(crashedProfileId);
+                failedProfiles.remove(crashedProfileId);
+                if (profileViews.get(crashedProfileId) == view) profileViews.remove(crashedProfileId);
+                try {
+                    if (view.getParent() instanceof ViewGroup) ((ViewGroup)view.getParent()).removeView(view);
+                    view.stopLoading();
+                    view.destroy();
+                } catch (Exception ignored) { }
+                if (!isFinishing() && !isDestroyed()) {
+                    runOnUiThread(() -> {
+                        if (profileIds.isEmpty()) return;
+                        int activeId = profileIds.get(currentIndex);
+                        if (activeId == crashedProfileId) {
+                            if (loadingTitle != null) loadingTitle.setText("Renderer Muse AI berhenti. Memulihkan profil...");
+                            if (loadingOverlay.getParent() == null) contentFrame.addView(loadingOverlay, new FrameLayout.LayoutParams(-1, -1));
+                            contentFrame.postDelayed(() -> {
+                                if (isFinishing() || isDestroyed() || profileIds.isEmpty() || profileIds.get(currentIndex) != crashedProfileId) return;
+                                WebView recovered = createProfileWebView(crashedProfileId);
+                                if (recovered != null) {
+                                    profileViews.put(crashedProfileId, recovered);
+                                    showSelectedProfile();
+                                }
+                            }, 700);
+                        }
+                    });
+                }
+                return true;
+            }
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
                 super.onPageStarted(view, url, favicon);
                 if (profileIds.get(currentIndex) == profileId && !loadedProfiles.contains(profileId)) updateLoadingMessage();
