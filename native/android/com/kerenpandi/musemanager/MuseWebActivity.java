@@ -9,6 +9,8 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.content.ContentValues;
+import android.content.Intent;
+import android.content.ActivityNotFoundException;
 import android.provider.MediaStore;
 import android.util.Base64;
 import android.webkit.JavascriptInterface;
@@ -27,6 +29,7 @@ import android.view.ViewGroup;
 import android.webkit.WebChromeClient;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.webkit.ValueCallback;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ProgressBar;
@@ -76,6 +79,8 @@ public class MuseWebActivity extends Activity {
     private HorizontalScrollView profileScroller;
     private Button sidebarToggle;
     private boolean sidebarVisible = false;
+    private static final int FILE_CHOOSER_REQUEST = 7314;
+    private ValueCallback<Uri[]> pendingFileChooser;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -304,6 +309,33 @@ public class MuseWebActivity extends Activity {
             }
         });
         web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
+                                             FileChooserParams params) {
+                if (pendingFileChooser != null) {
+                    pendingFileChooser.onReceiveValue(null);
+                    pendingFileChooser = null;
+                }
+                pendingFileChooser = callback;
+                try {
+                    Intent picker = params != null ? params.createIntent() : new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    picker.addCategory(Intent.CATEGORY_OPENABLE);
+                    if (picker.getType() == null) picker.setType("*/*");
+                    startActivityForResult(picker, FILE_CHOOSER_REQUEST);
+                    return true;
+                } catch (ActivityNotFoundException | SecurityException error) {
+                    pendingFileChooser = null;
+                    callback.onReceiveValue(null);
+                    Toast.makeText(MuseWebActivity.this, "Pemilih file tidak tersedia di perangkat ini", Toast.LENGTH_LONG).show();
+                    return false;
+                } catch (Exception error) {
+                    pendingFileChooser = null;
+                    callback.onReceiveValue(null);
+                    Toast.makeText(MuseWebActivity.this, "Tidak dapat membuka pemilih file: " + error.getMessage(), Toast.LENGTH_LONG).show();
+                    return false;
+                }
+            }
+
             @Override public void onProgressChanged(WebView view, int progress) {
                 super.onProgressChanged(view, progress);
                 if (profileIds.get(currentIndex) == profileId && !loadedProfiles.contains(profileId)) {
@@ -505,6 +537,27 @@ public class MuseWebActivity extends Activity {
     }
 
     @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != FILE_CHOOSER_REQUEST) return;
+        if (pendingFileChooser == null) return;
+        Uri[] results = null;
+        if (resultCode == Activity.RESULT_OK && data != null) {
+            results = WebChromeClient.FileChooserParams.parseResult(resultCode, data);
+            if ((results == null || results.length == 0) && data.getData() != null) {
+                results = new Uri[] { data.getData() };
+            }
+            if (results == null && data.getClipData() != null) {
+                int count = data.getClipData().getItemCount();
+                results = new Uri[count];
+                for (int i = 0; i < count; i++) results[i] = data.getClipData().getItemAt(i).getUri();
+            }
+        }
+        pendingFileChooser.onReceiveValue(results);
+        pendingFileChooser = null;
+    }
+
+    @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
         WebView active = profileViews.get(profileIds.get(currentIndex));
@@ -514,6 +567,10 @@ public class MuseWebActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (pendingFileChooser != null) {
+            pendingFileChooser.onReceiveValue(null);
+            pendingFileChooser = null;
+        }
         if (connectivityManager != null && networkCallback != null) {
             try { connectivityManager.unregisterNetworkCallback(networkCallback); } catch (Exception ignored) { }
         }
