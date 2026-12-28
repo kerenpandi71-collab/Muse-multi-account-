@@ -100,7 +100,9 @@ public class MuseWebActivity extends Activity {
     private byte[] pendingBackupBytes;
     private String pendingBackupPassword;
     private static final int FILE_CHOOSER_REQUEST = 7314;
+    private static final int MEDIA_CAPTURE_REQUEST = 7317;
     private ValueCallback<Uri[]> pendingFileChooser;
+    private Uri pendingCaptureUri;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -395,23 +397,8 @@ public class MuseWebActivity extends Activity {
                     pendingFileChooser = null;
                 }
                 pendingFileChooser = callback;
-                try {
-                    Intent picker = params != null ? params.createIntent() : new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                    picker.addCategory(Intent.CATEGORY_OPENABLE);
-                    if (picker.getType() == null) picker.setType("*/*");
-                    startActivityForResult(picker, FILE_CHOOSER_REQUEST);
-                    return true;
-                } catch (ActivityNotFoundException | SecurityException error) {
-                    pendingFileChooser = null;
-                    callback.onReceiveValue(null);
-                    Toast.makeText(MuseWebActivity.this, "Pemilih file tidak tersedia di perangkat ini", Toast.LENGTH_LONG).show();
-                    return false;
-                } catch (Exception error) {
-                    pendingFileChooser = null;
-                    callback.onReceiveValue(null);
-                    Toast.makeText(MuseWebActivity.this, "Tidak dapat membuka pemilih file: " + error.getMessage(), Toast.LENGTH_LONG).show();
-                    return false;
-                }
+                showMuseAttachmentMenu(params);
+                return true;
             }
 
             @Override public void onProgressChanged(WebView view, int progress) {
@@ -430,6 +417,57 @@ public class MuseWebActivity extends Activity {
         });
         web.loadUrl(MUSE_URL);
         return web;
+    }
+
+    private void showMuseAttachmentMenu(WebChromeClient.FileChooserParams params) {
+        final String[] items = {"📷  Kamera", "🎥  Rekam video", "🖼  Foto & video", "📎  File"};
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Tambahkan ke Muse AI")
+                .setItems(items, (d, which) -> {
+                    try {
+                        Intent intent;
+                        if (which == 0 || which == 1) {
+                            boolean video = which == 1;
+                            ContentValues values = new ContentValues();
+                            values.put(MediaStore.MediaColumns.DISPLAY_NAME, "muse_capture_" + System.currentTimeMillis() + (video ? ".mp4" : ".jpg"));
+                            values.put(MediaStore.MediaColumns.MIME_TYPE, video ? "video/mp4" : "image/jpeg");
+                            if (android.os.Build.VERSION.SDK_INT >= 29) values.put(MediaStore.MediaColumns.RELATIVE_PATH, video ? Environment.DIRECTORY_MOVIES : Environment.DIRECTORY_PICTURES);
+                            pendingCaptureUri = getContentResolver().insert(video ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI : MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+                            if (pendingCaptureUri == null) throw new IllegalStateException("Tidak dapat menyiapkan file kamera");
+                            intent = new Intent(video ? android.provider.MediaStore.ACTION_VIDEO_CAPTURE : android.provider.MediaStore.ACTION_IMAGE_CAPTURE);
+                            intent.putExtra(MediaStore.EXTRA_OUTPUT, pendingCaptureUri);
+                            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                        } else if (which == 2) {
+                            intent = new Intent(Intent.ACTION_GET_CONTENT);
+                            intent.setType("*/*");
+                            intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "video/*"});
+                            intent.addCategory(Intent.CATEGORY_OPENABLE);
+                            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        } else {
+                            intent = params != null ? params.createIntent() : new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                            intent.addCategory(Intent.CATEGORY_OPENABLE);
+                            if (intent.getType() == null) intent.setType("*/*");
+                        }
+                        startActivityForResult(intent, which <= 1 ? MEDIA_CAPTURE_REQUEST : FILE_CHOOSER_REQUEST);
+                    } catch (Exception error) {
+                        if (pendingFileChooser != null) pendingFileChooser.onReceiveValue(null);
+                        pendingFileChooser = null;
+                        if (pendingCaptureUri != null) getContentResolver().delete(pendingCaptureUri, null, null);
+                        pendingCaptureUri = null;
+                        Toast.makeText(this, "Tidak dapat membuka pilihan media: " + error.getMessage(), Toast.LENGTH_LONG).show();
+                    }
+                })
+                .setOnCancelListener(d -> cancelPendingChooser())
+                .create();
+        dialog.setOnCancelListener(d -> cancelPendingChooser());
+        dialog.show();
+    }
+
+    private void cancelPendingChooser() {
+        if (pendingFileChooser != null) pendingFileChooser.onReceiveValue(null);
+        pendingFileChooser = null;
+        if (pendingCaptureUri != null) getContentResolver().delete(pendingCaptureUri, null, null);
+        pendingCaptureUri = null;
     }
 
     private void enqueueDownload(String url, String userAgent, String contentDisposition, String mimeType) {
@@ -827,6 +865,15 @@ public class MuseWebActivity extends Activity {
                 }
             }
             pendingBackupPassword = null;
+            return;
+        }
+        if (requestCode == MEDIA_CAPTURE_REQUEST) {
+            if (pendingFileChooser == null) return;
+            Uri[] results = resultCode == Activity.RESULT_OK && pendingCaptureUri != null ? new Uri[]{pendingCaptureUri} : null;
+            if (results == null && pendingCaptureUri != null) getContentResolver().delete(pendingCaptureUri, null, null);
+            pendingCaptureUri = null;
+            pendingFileChooser.onReceiveValue(results);
+            pendingFileChooser = null;
             return;
         }
         if (requestCode != FILE_CHOOSER_REQUEST) return;
