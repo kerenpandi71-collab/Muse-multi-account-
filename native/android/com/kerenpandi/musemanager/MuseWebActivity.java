@@ -426,33 +426,54 @@ public class MuseWebActivity extends Activity {
         }
     }
 
+    private final HashMap<String, OutputStream> blobStreams = new HashMap<>();
+    private final HashMap<String, Uri> blobUris = new HashMap<>();
+
     private class BlobDownloadBridge {
-        @JavascriptInterface public void save(String dataUrl, String fileName, String mimeType) {
-            runOnUiThread(() -> saveBlobToDownloads(dataUrl, fileName, mimeType));
+        @JavascriptInterface public synchronized String start(String fileName, String mimeType) {
+            try {
+                String safeName = fileName == null || fileName.trim().isEmpty() ? "muse-download" : fileName;
+                safeName = safeName.replace("/", "_").replace("\\", "_").replace(":", "_");
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.Downloads.DISPLAY_NAME, safeName);
+                values.put(MediaStore.Downloads.MIME_TYPE, mimeType == null || mimeType.isEmpty() ? "application/octet-stream" : mimeType);
+                values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                if (uri == null) return "";
+                OutputStream output = getContentResolver().openOutputStream(uri);
+                if (output == null) { getContentResolver().delete(uri, null, null); return ""; }
+                String id = java.util.UUID.randomUUID().toString();
+                blobStreams.put(id, output);
+                blobUris.put(id, uri);
+                return id;
+            } catch (Exception error) { return ""; }
         }
-    }
-    private void saveBlobToDownloads(String dataUrl, String fileName, String mimeType) {
-        String safeName = (fileName == null || fileName.trim().isEmpty() ? "muse-download" : fileName).replaceAll("[\\\\/:*?\"<>|]", "_");
-        String type = mimeType == null || mimeType.isEmpty() ? "application/octet-stream" : mimeType;
-        String channelId = "muse_downloads";
-        try {
-            int comma = dataUrl == null ? -1 : dataUrl.indexOf(',');
-            if (comma < 0) throw new IllegalArgumentException("Data unduhan tidak valid");
-            byte[] bytes = Base64.decode(dataUrl.substring(comma + 1), Base64.DEFAULT);
-            ContentValues values = new ContentValues();
-            values.put(MediaStore.Downloads.DISPLAY_NAME, safeName);
-            values.put(MediaStore.Downloads.MIME_TYPE, type);
-            values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
-            Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
-            if (uri == null) throw new IllegalStateException("Tidak dapat membuat file di folder Download");
-            try (OutputStream output = getContentResolver().openOutputStream(uri)) { if (output == null) throw new IllegalStateException("Tidak dapat menulis file"); output.write(bytes); }
-            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-            if (android.os.Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(new NotificationChannel(channelId, "Unduhan Muse AI", NotificationManager.IMPORTANCE_DEFAULT));
-            Notification.Builder n = android.os.Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, channelId) : new Notification.Builder(this);
-            n.setSmallIcon(android.R.drawable.stat_sys_download_done).setContentTitle(safeName).setContentText("Unduhan selesai · folder Download").setAutoCancel(true);
-            nm.notify((int)(System.currentTimeMillis() & 0x7fffffff), n.build());
-            Toast.makeText(this, "Tersimpan di Download · " + safeName, Toast.LENGTH_LONG).show();
-        } catch (Exception error) { Toast.makeText(this, "Unduhan gagal: " + error.getMessage(), Toast.LENGTH_LONG).show(); }
+        @JavascriptInterface public synchronized boolean write(String id, String chunk) {
+            try {
+                OutputStream output = blobStreams.get(id);
+                if (output == null) return false;
+                output.write(Base64.decode(chunk, Base64.DEFAULT));
+                return true;
+            } catch (Exception error) { return false; }
+        }
+        @JavascriptInterface public synchronized void finish(String id) {
+            OutputStream output = blobStreams.remove(id);
+            Uri uri = blobUris.remove(id);
+            try {
+                if (output != null) output.close();
+                if (uri != null) {
+                    NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                    String channel = "muse_downloads";
+                    if (android.os.Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(new NotificationChannel(channel, "Unduhan Muse AI", NotificationManager.IMPORTANCE_DEFAULT));
+                    Notification.Builder n = android.os.Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(MuseWebActivity.this, channel) : new Notification.Builder(MuseWebActivity.this);
+                    n.setSmallIcon(android.R.drawable.stat_sys_download_done).setContentTitle("Unduhan Muse AI selesai").setContentText("File tersimpan di folder Download").setAutoCancel(true);
+                    nm.notify((int)(System.currentTimeMillis() & 0x7fffffff), n.build());
+                    runOnUiThread(() -> Toast.makeText(MuseWebActivity.this, "Unduhan selesai · folder Download", Toast.LENGTH_LONG).show());
+                }
+            } catch (Exception error) {
+                if (uri != null) getContentResolver().delete(uri, null, null);
+            }
+        }
     }
 
     private void buildNativeLoadingOverlay() {
