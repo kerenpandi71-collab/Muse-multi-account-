@@ -585,7 +585,7 @@ public class MuseWebActivity extends Activity {
         new AlertDialog.Builder(this)
             .setTitle(backup ? "Buat backup terenkripsi" : "Pulihkan backup")
             .setMessage(backup
-                ? "Buat kata sandi minimal 8 karakter. Simpan kata sandi ini; tanpa kata sandi backup tidak dapat dibuka."
+                ? "Backup menyimpan daftar dan nama profil (maksimal 100), bukan sesi login/cookie Muse. Buat kata sandi minimal 8 karakter dan simpan baik-baik."
                 : "Masukkan kata sandi yang digunakan saat membuat backup.")
             .setView(wrap)
             .setNegativeButton("Batal", null)
