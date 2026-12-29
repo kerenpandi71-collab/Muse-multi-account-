@@ -30,6 +30,6 @@ repositories {
 
 dependencies {
     implementation project(':capacitor-android')
-    api 'dev.rikka.shizuku:api:13.1.5'
-    api 'dev.rikka.shizuku:provider:13.1.5'
+    api 'dev.rikka.shizuku:api:13.0.0'
+    api 'dev.rikka.shizuku:provider:13.0.0'
 }
