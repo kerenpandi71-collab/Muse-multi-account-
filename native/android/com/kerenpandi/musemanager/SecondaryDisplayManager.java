@@ -156,9 +156,17 @@ public final class SecondaryDisplayManager {
                 throw new IllegalArgumentException("nama paket tidak valid");
             }
             PackageManager pm = context.getPackageManager();
-            Intent intent = pm.getLaunchIntentForPackage(packageName);
+            Intent intent;
+            if (packageName.equals(context.getPackageName())) {
+                // Activity sendiri eksplisit: launcher intent MainActivity ditolak
+                // Permission Denial saat diarahkan ke layar kedua.
+                intent = new Intent(context, MuseWebActivity.class);
+            } else {
+                intent = pm.getLaunchIntentForPackage(packageName);
+            }
             if (intent == null) throw new IllegalStateException("aplikasi tidak punya launcher activity: " + packageName);
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK
+                    | Intent.FLAG_ACTIVITY_NEW_DOCUMENT);
             ActivityOptions options = ActivityOptions.makeBasic();
             options.setLaunchDisplayId(displayId());
             context.startActivity(intent, options.toBundle());

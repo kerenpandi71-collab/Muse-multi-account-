@@ -78,7 +78,9 @@ public final class AndroidControlBridge {
     public String pairingCode() { return pairingCode; }
     public String fingerprint() { return fingerprint; }
 
-    public synchronized JSONObject start() {
+    public synchronized JSONObject start() { return start(true); }
+
+    synchronized JSONObject start(boolean createDisplay) {
         JSONObject out = new JSONObject();
         try {
             if (running) return statusJson().put("alreadyRunning", true);
@@ -92,7 +94,7 @@ public final class AndroidControlBridge {
             serverThread = new Thread(this::acceptLoop, "muse-bridge-tls");
             serverThread.setDaemon(true);
             serverThread.start();
-            displays.start();
+            if (createDisplay) displays.start();
             audit.log("bridge HTTPS start port=" + PORT + " pairing=otomatis lokal"); showWorkNotification();
             return statusJson();
         } catch (Exception e) {
@@ -106,7 +108,9 @@ public final class AndroidControlBridge {
 
     /** Satu tap pengguna: bridge hidup, pairing otomatis, layar kedua aktif, Muse dibuka di sana. */
     public synchronized JSONObject startWork() {
-        JSONObject out = start();
+        // Jangan buat layar dulu: tunggu UserService Shizuku supaya layar
+        // dibuat shell (publik), bukan jalur aplikasi biasa (privat).
+        JSONObject out = start(false);
         if (!running) return out;
         ShizukuHelper shizuku = ShizukuHelper.get(context, audit);
         shizuku.initListeners();
@@ -114,6 +118,7 @@ public final class AndroidControlBridge {
             // Ikat UserService dulu, baru buat layar kedua lewat shell.
             shizuku.bindUserService(() -> {
                 synchronized (AndroidControlBridge.this) {
+                    if (displays.isActive() && !displays.viaShizuku()) displays.stop();
                     JSONObject display = displays.start();
                     if (display.optBoolean("active")) displays.launch(context.getPackageName());
                     showWorkNotification();
