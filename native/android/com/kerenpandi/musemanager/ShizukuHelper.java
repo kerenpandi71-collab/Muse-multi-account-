@@ -165,7 +165,7 @@ public final class ShizukuHelper {
         Parcel data = Parcel.obtain();
         Parcel reply = Parcel.obtain();
         try {
-            surface.writeToParcel(data, 0);
+            data.writeParcelable(surface, 0);
             data.writeInt(width);
             data.writeInt(height);
             data.writeInt(dpi);
