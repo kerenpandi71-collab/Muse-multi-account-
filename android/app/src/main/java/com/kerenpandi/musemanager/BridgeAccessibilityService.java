@@ -1328,7 +1328,7 @@ public final class BridgeAccessibilityService extends AccessibilityService {
             // kolom teks memicu IME tampil dan mencuri keyboard layar
             // utama pengguna (flicker). Coba SET_TEXT langsung, lalu
             // ACTION_FOCUS + SET_TEXT. Display kedua juga dipasang
-            // imePolicy=hide di UserService.
+            // imePolicy=hide di daemon service.
             android.os.Bundle args = new android.os.Bundle();
             args.putCharSequence(
                     AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,

@@ -60,13 +60,13 @@ public final class BridgeDashboard {
     private LinearLayout terminalHistoryBox;
     private final java.util.List<String> terminalHistory = new java.util.ArrayList<>();
     private volatile boolean terminalRunning;
-    private String terminalShell = "shizuku";
+    private String terminalShell = "daemon";
     private TextView termuxStatusView;
     private Button termuxActivateButton;
     private Button termuxDeleteButton;
     private String lastAdvancedText = "";
     private String lastLogText = "";
-    private Button shellShizukuButton;
+    private Button shellDaemonButton;
     private Button shellTermuxButton;
     private TextView mcpSshStatusView;
     private TextView chatgptTunnelStatusView;
@@ -453,15 +453,15 @@ public final class BridgeDashboard {
         tabAgent.addView(updateBox);
 
 
-        // ---- Terminal serba guna (shell Shizuku uid 2000) ----
+        // ---- Terminal serba guna (shell daemon ADB uid 2000) ----
         TextView terminalTitle = text("Terminal", 20, Color.WHITE, false);
         terminalTitle.setPadding(0, dp(4), 0, dp(8));
         tabTerminal.addView(terminalTitle);
-        // Pilihan shell: Shizuku (sistem) / Termux (bash + pkg, unduh saat diminta)
+        // Pilihan shell: daemon ADB (sistem) / Termux (bash + pkg, unduh saat diminta)
         LinearLayout shellRow = new LinearLayout(activity);
         shellRow.setOrientation(LinearLayout.HORIZONTAL);
-        shellShizukuButton = button("Shizuku", v -> {
-            terminalShell = "shizuku";
+        shellDaemonButton = button("daemon ADB", v -> {
+            terminalShell = "daemon";
             if (terminalPrompt != null) terminalPrompt.setText("$ ");
             refreshTermuxUi();
         });
@@ -470,7 +470,7 @@ public final class BridgeDashboard {
             if (terminalPrompt != null) terminalPrompt.setText("~ $ ");
             refreshTermuxUi();
         });
-        shellRow.addView(shellShizukuButton, new LinearLayout.LayoutParams(0, dp(48), 1));
+        shellRow.addView(shellDaemonButton, new LinearLayout.LayoutParams(0, dp(48), 1));
         shellRow.addView(shellTermuxButton, new LinearLayout.LayoutParams(0, dp(48), 1));
         tabTerminal.addView(shellRow);
         termuxStatusView = text("", 12, Color.rgb(150, 230, 175), false);
@@ -488,7 +488,7 @@ public final class BridgeDashboard {
                 new AlertDialog.Builder(activity)
                         .setTitle("Hapus Termux?")
                         .setMessage("Bootstrap, paket terinstall, dan home Termux "
-                                + "dihapus, ruang kembali. Shell Shizuku tetap jalan.")
+                                + "dihapus, ruang kembali. Shell daemon ADB tetap jalan.")
                         .setNegativeButton("Batal", null)
                         .setPositiveButton("Ya, hapus", (d, w) -> new Thread(() -> {
                             JSONObject r = BridgeTermux.delete(activity, bridge.audit());
@@ -496,7 +496,7 @@ public final class BridgeDashboard {
                                 appendTerminal("[Termux] dihapus, ruang kembali "
                                         + (r.optLong("freedBytes") / 1048576) + " MB");
                                 if ("termux".equals(terminalShell)) {
-                                    terminalShell = "shizuku";
+                                    terminalShell = "daemon";
                                 }
                                 refreshTermuxUi();
                             });
@@ -780,7 +780,6 @@ public final class BridgeDashboard {
         outer.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         outer.addView(tabBar, new LinearLayout.LayoutParams(-1, -2));
         attached = true;
-        bridge.shizuku().initListeners();
         refresh();
         scheduleRefresh();
         return outer;
@@ -1017,7 +1016,7 @@ public final class BridgeDashboard {
           .append("\"x\":360,\"y\":640} — tap/swipe/key/ketik layar kedua\n");
         sb.append("- GET /v1/ram — RAM + proses teratas\n");
         sb.append("- POST /v1/terminal {\"command\":\"id\"} ")
-          .append("— shell Shizuku uid 2000; perintah destruktif ditolak ")
+          .append("— shell daemon ADB uid 2000; perintah destruktif ditolak ")
           .append("tanpa konfirmasi saya\n");
         sb.append("- TERMUX TERINTEGRASI (jangan install Termux terpisah!): ")
           .append("POST /v1/terminal {\"shell\":\"termux\",\"command\":")
@@ -1205,10 +1204,10 @@ public final class BridgeDashboard {
 
 
     /**
-     * Pairing ADB sekali ala Shizuku: notifikasi berkotak kode +
+     * Pairing ADB sekali ala daemon ADB: notifikasi berkotak kode +
      * dialog manual (port+kode) + tombol buka Debugging nirkabel.
      * Sesudah pairing daemon auto-reconnect sendiri, tanpa root
-     * dan tanpa aplikasi Shizuku.
+     * dan tanpa aplikasi pihak ketiga.
      */
     private void showAdbPairing() {
         MuseDaemon daemon = MuseDaemon.get(activity, bridge.audit());
@@ -1230,7 +1229,7 @@ public final class BridgeDashboard {
                         + "2. Tap Pasangkan perangkat dengan kode pairing.\n"
                         + "3. Ketik kode 6 digit di notifikasi Muse Manager, "
                         + "atau isi di sini. Sesudah itu daemon hidup sendiri "
-                        + "tiap Mulai Kerja, tanpa root/Shizuku.")
+                        + "tiap Mulai Kerja, tanpa root/daemon ADB.")
                 .setView(box)
                 .setPositiveButton("Pairing", (d, w) -> {
                     String code = codeInput.getText().toString().trim();
@@ -1284,30 +1283,9 @@ public final class BridgeDashboard {
         setTextIfChanged(bigStatus, "Menyiapkan…");
         setTextIfChanged(detailStatus, "Menyiapkan bridge + daemon bawaan…");
         bridge.audit().log("panel: tap Mulai Kerja");
-        ShizukuHelper shizuku = bridge.shizuku();
-        shizuku.initListeners();
-        // Daemon bawaan hidup sendiri lewat ADB nirkabel; hanya bila daemon
-        // gagal DAN Shizuku jalan tapi belum izin, minta izin Shizuku.
+        // Daemon ADB hidup sendiri lewat Wireless Debugging
+        // (pairing sekali); tidak ada izin aplikasi lain.
         MuseDaemon.get(activity, bridge.audit()).ensureStarted();
-        if (!shizuku.daemonBound()
-                && MuseDaemon.get(activity, bridge.audit()).spawnFailed()
-                && shizuku.binderAlive() && !shizuku.granted()) {
-            // Minta izin Shizuku sekali; sesudah granted baru mulai kerja.
-            boolean already = shizuku.ensurePermission(
-                    () -> handler.post(this::startWorkAsync));
-            if (!already) {
-                // Jangan diam: tampilkan persis kenapa berhenti di sini.
-                startPreparing = false;
-                startError = shizuku.state();
-                setTextIfChanged(bigStatus, "Menunggu izin Shizuku");
-                setTextIfChanged(detailStatus, startError
-                        + ". Sesudah izin diberikan tap Mulai Kerja lagi.");
-                Toast.makeText(activity, startError, Toast.LENGTH_LONG).show();
-                bridge.audit().log("panel: Mulai Kerja berhenti, " + startError);
-                refresh();
-                return;
-            }
-        }
         startWorkAsync();
     }
 
@@ -1385,7 +1363,7 @@ public final class BridgeDashboard {
             boolean installing = t.optBoolean("installing");
             StringBuilder sb = new StringBuilder();
             sb.append("Shell aktif: ")
-                    .append("termux".equals(terminalShell) ? "Termux" : "Shizuku");
+                    .append("termux".equals(terminalShell) ? "Termux" : "daemon ADB");
             if (installed) {
                 sb.append(" · Termux siap, terpakai ")
                         .append(t.optLong("diskBytes") / 1048576).append(" MB");
@@ -1458,7 +1436,7 @@ public final class BridgeDashboard {
 
     /**
      * Status ringan khusus panel: tanpa SSH/MCP/update/file dan tanpa
-     * query PackageManager Shizuku (kecuali Lanjutan terbuka), supaya
+     * query PackageManager daemon ADB (kecuali Lanjutan terbuka), supaya
      * refresh tidak mengganggu scroll. API agent tetap statusJson penuh.
      */
     private JSONObject dashboardStatus(boolean detail) {
@@ -1474,9 +1452,9 @@ public final class BridgeDashboard {
             out.put("bootNote", bridge.bootNote());
             out.put("lastError", bridge.lastError());
             out.put("tlsError", bridge.tlsError());
-            out.put("shizukuState", bridge.shizuku().state());
+            out.put("daemonState", bridge.daemon().state());
             out.put("pairingActive", bridge.pairingRemainingMs() > 0);
-            if (detail) out.put("shizuku", bridge.displays().shizukuStatus());
+            if (detail) out.put("daemon", bridge.displays().daemonStatus());
             out.put("secondaryDisplay", bridge.displays().status());
             out.put("accessibility",
                     BridgeAccessibilityService.statusJson(activity));
@@ -1522,7 +1500,7 @@ public final class BridgeDashboard {
                     && advancedBox.getVisibility() == View.VISIBLE;
             JSONObject s = cachedStatus != null ? cachedStatus : dashboardStatus(detailTerbuka);
             JSONObject display = s.optJSONObject("secondaryDisplay");
-            JSONObject shizuku = s.optJSONObject("shizuku");
+            JSONObject daemon = s.optJSONObject("daemon");
             boolean running = s.optBoolean("bridgeRunning");
             boolean displayActive = display != null && display.optBoolean("active");
             String bootNote = s.optString("bootNote", "");
@@ -1531,11 +1509,11 @@ public final class BridgeDashboard {
                 long sec = startStartedAt == 0 ? 0
                         : Math.max(0, (System.currentTimeMillis() - startStartedAt) / 1000);
                 setTextIfChanged(bigStatus, "Menyiapkan…");
-                setTextIfChanged(detailStatus, "Menyiapkan bridge (TLS) + Shizuku… "
+                setTextIfChanged(detailStatus, "Menyiapkan bridge (TLS) + daemon ADB… "
                         + sec + " detik. Jangan tap berulang.");
             } else if (!running && !startError.isEmpty()) {
-                setTextIfChanged(bigStatus, startError.contains("Shizuku")
-                        ? "Menunggu izin Shizuku" : "Gagal mulai");
+                setTextIfChanged(bigStatus, startError.contains("daemon ADB")
+                        ? "Menunggu izin daemon ADB" : "Gagal mulai");
                 setTextIfChanged(detailStatus, "Sebab: " + startError
                         + "\nTap Mulai Kerja lagi. Log lengkap di menu Log.");
             } else if (!running && !s.optString("lastError", "").isEmpty()) {
@@ -1553,12 +1531,12 @@ public final class BridgeDashboard {
                 setTextIfChanged(bigStatus, "Siap");
                 setTextIfChanged(detailStatus, !bootNote.isEmpty() ? bootNote
                         : "Bridge jalan. Layar dibuat saat agent mulai "
-                                + "kerja, maks 4 layar. Shizuku: "
-                                + s.optString("shizukuState", "-"));
+                                + "kerja, maks 4 layar. daemon ADB: "
+                                + s.optString("daemonState", "-"));
             } else {
                 setTextIfChanged(bigStatus, "Belum mulai");
                 setTextIfChanged(detailStatus, "Ketuk Mulai Kerja sekali saja. "
-                        + "Kalau Shizuku minta izin, ketuk Izinkan.");
+                        + "Kalau daemon ADB minta izin, ketuk Izinkan.");
             }
             // Info update menyentuh file: cek paling sering 10 detik sekali.
             JSONObject update = lastUpdateInfo;
@@ -1633,8 +1611,8 @@ public final class BridgeDashboard {
                 }
             }
             StringBuilder sb = new StringBuilder();
-            sb.append("Shizuku: ").append(shizuku == null ? "-"
-                    : shizuku.optString("state", "-")).append('\n');
+            sb.append("daemon ADB: ").append(daemon == null ? "-"
+                    : daemon.optString("state", "-")).append('\n');
             sb.append("Bridge: ").append(running ? "aktif https port " + s.optInt("port") : "mati")
                     .append(" · pairing: ").append(s.optBoolean("paired") ? "otomatis terhubung" : "belum")
                     .append('\n');
@@ -1642,8 +1620,8 @@ public final class BridgeDashboard {
             if (display != null && displayActive) {
                 sb.append("Layar utama agent: ID ")
                         .append(display.optInt("displayId"))
-                        .append(display.optBoolean("viaShizuku")
-                                ? " · via Shizuku (bisa buka aplikasi lain)"
+                        .append(display.optBoolean("viaDaemon")
+                                ? " · via daemon ADB (bisa buka aplikasi lain)"
                                 : " · privat fallback (belum bisa buka aplikasi lain)")
                         .append('\n');
             }

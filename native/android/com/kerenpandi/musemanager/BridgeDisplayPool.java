@@ -88,7 +88,7 @@ public final class BridgeDisplayPool {
 
     /**
      * Ambil/buat layar agent ini. createDisplay=true membuat VirtualDisplay
-     * sekarang bila belum aktif (720x1280 trusted, IME hide di UserService).
+     * sekarang bila belum aktif (720x1280 trusted, IME hide di daemon service).
      * Agent kelima: Session queued, manager null.
      */
     public Session ensure(String key, String label, boolean createDisplay) {
@@ -296,14 +296,14 @@ public final class BridgeDisplayPool {
         BridgeFloatingPreview.hideAll();
         // Guard sisa overlay global sesudah layar terakhir lepas.
         try {
-            ShizukuHelper.get(context, audit).releaseDisplayViaService(0);
+            DaemonHelper.get(context, audit).releaseDisplayViaService(0);
         } catch (Throwable ignored) {}
         audit.log("semua layar dilepas" + (reason == null ? "" : ": " + reason));
     }
 
     /**
-     * UserService baru terikat: upgrade layar privat fallback yang sudah
-     * teralokasi ke layar Shizuku trusted, slot + pemilik tetap sama.
+     * daemon service baru terikat: upgrade layar privat fallback yang sudah
+     * teralokasi ke layar daemon ADB trusted, slot + pemilik tetap sama.
      * Layar yang belum teralokasi tidak dibuat (malas).
      */
     public void upgradeOnBound() {
@@ -312,7 +312,7 @@ public final class BridgeDisplayPool {
             if (key == null) continue;
             SecondaryDisplayManager manager = managers[slot - 1];
             if (manager == null) continue;
-            if (manager.isActive() && manager.viaShizuku()) continue;
+            if (manager.isActive() && manager.viaDaemon()) continue;
             ReentrantLock lock = slotLock(slot);
             if (!lock.tryLock()) continue;
             try {
@@ -322,7 +322,7 @@ public final class BridgeDisplayPool {
                 manager.setOwner(key, label);
                 JSONObject started = manager.start();
                 audit.log("layar " + slot + " (" + label
-                        + ") upgrade Shizuku aktif="
+                        + ") upgrade daemon ADB aktif="
                         + started.optBoolean("active") + " id="
                         + manager.displayId());
                 if (manager.isActive() && !pkg.isEmpty()) manager.launch(pkg);
@@ -403,8 +403,8 @@ public final class BridgeDisplayPool {
         return m == null ? "" : m.launchedPackage();
     }
 
-    public JSONObject shizukuStatus() {
-        return managerForSlot(1).shizukuStatus();
+    public JSONObject daemonStatus() {
+        return managerForSlot(1).daemonStatus();
     }
 
     /** Status empat layar buat panel + API. callerKey boleh null (panel). */
@@ -432,7 +432,7 @@ public final class BridgeDisplayPool {
                 item.put("app", m == null ? "" : m.launchedPackage());
                 item.put("launchedPackage",
                         m == null ? "" : m.launchedPackage());
-                item.put("viaShizuku", m != null && m.viaShizuku());
+                item.put("viaDaemon", m != null && m.viaDaemon());
                 item.put("displayMode", m == null ? "none"
                         : m.status().optString("displayMode", "none"));
                 item.put("width", SecondaryDisplayManager.WIDTH);
@@ -548,7 +548,7 @@ public final class BridgeDisplayPool {
             out.put("height", SecondaryDisplayManager.HEIGHT);
             out.put("stateLabel", "kosong");
             out.put("displayMode", "none");
-            out.put("viaShizuku", false);
+            out.put("viaDaemon", false);
             out.put("lastError", "");
             out.put("note", "Belum ada layar; dibuat malas saat agent butuh.");
         } catch (Exception ignored) {}

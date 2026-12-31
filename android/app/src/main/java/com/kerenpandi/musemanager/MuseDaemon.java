@@ -11,13 +11,12 @@ import java.security.SecureRandom;
 import org.json.JSONObject;
 
 /**
- * Daemon privileged BAWAAN Muse Manager ("Shizuku sendiri"): proses
+ * Daemon privileged BAWAAN Muse Manager ("daemon ADB sendiri"): proses
  * app_process yang dihidupkan aplikasi lewat ADB TCP Wireless
  * Debugging (pairing SPAKE2+TLS sekali, auto-reconnect mDNS, TANPA
- * root) sebagai uid shell 2000 persis Shizuku, lalu menyerahkan
- * binder BridgeUserService ke aplikasi lewat broadcast eksplisit
- * ber-token. Tidak bergantung aplikasi Shizuku; Shizuku tetap jadi
- * cadangan bila Debugging nirkabel mati.
+ * root) sebagai uid shell 2000 persis daemon ADB, lalu menyerahkan
+ * binder BridgeDaemonService ke aplikasi lewat broadcast eksplisit
+ * ber-token. Tidak bergantung aplikasi daemon ADB; 
  *
  * Auto hidup: Mulai Kerja / boot / binder mati -> spawn ulang. Daemon
  * mengirim ulang binder berkala, jadi aplikasi yang restart/update
@@ -26,7 +25,7 @@ import org.json.JSONObject;
 public final class MuseDaemon {
     public static final String ACTION_BINDER =
             "com.kerenpandi.musemanager.DAEMON_BINDER";
-    public static final int DAEMON_VERSION = 14; // naik tiap kode daemon/UserService berubah
+    public static final int DAEMON_VERSION = 14; // naik tiap kode daemon/daemon service berubah
     static final String TOKEN_FILE = "daemon.token";
     private static final long RESPAWN_MIN_INTERVAL_MS = 10_000;
     private static final long SPAWN_TIMEOUT_MS = 60_000;
@@ -57,6 +56,7 @@ public final class MuseDaemon {
     public String state() { return state; }
     public String lastError() { return lastError; }
     public int daemonUid() { return daemonUid; }
+    public int daemonPid() { return daemonPid; }
     public boolean spawnFailed() { return spawnFailed; }
 
     private File tokenFile() {
@@ -100,7 +100,7 @@ public final class MuseDaemon {
      * spawn di background (mDNS + koneksi ADB bisa menunggu).
      */
     public void ensureStarted() {
-        ShizukuHelper helper = ShizukuHelper.get(context, audit);
+        DaemonHelper helper = DaemonHelper.get(context, audit);
         if (helper.daemonBound()) return;
         long now = System.currentTimeMillis();
         synchronized (this) {
@@ -110,6 +110,21 @@ public final class MuseDaemon {
             lastSpawnAt = now;
         }
         new Thread(this::spawn, "muse-daemon-spawn").start();
+    }
+
+    private boolean waitBound(long timeoutMs) {
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        while (System.currentTimeMillis() < deadline) {
+            if (DaemonHelper.get(context, audit).daemonBound()) {
+                return true;
+            }
+            try { Thread.sleep(250); }
+            catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        return DaemonHelper.get(context, audit).daemonBound();
     }
 
     private MuseAdb adb;
@@ -143,7 +158,24 @@ public final class MuseDaemon {
                 spawnFailed = false;
                 state = "daemon bawaan dimulai via ADB, menunggu binder…";
                 audit.log("daemon bawaan: ADB ok, menunggu binder");
-                return;
+                // Binder dikirim daemon tiap 15 detik. Bila 25 detik
+                // tidak diterima, daemon lama kemungkinan zombie
+                // (token/sender macet): bunuh dan hidupkan ulang
+                // sekali, jangan menunggu selamanya.
+                if (waitBound(12_000)) return;
+                audit.log("daemon bawaan: binder tidak diterima 12 "
+                        + "detik, bunuh daemon lama dan spawn ulang");
+                adb().killDaemon();
+                error = adb().spawnDaemon(apk, token);
+                if (error == null && waitBound(12_000)) return;
+                if (error == null) {
+                    lastError = "binder daemon tidak diterima sesudah "
+                            + "spawn ulang: " + adb().daemonDiag();
+                    state = "daemon bawaan dimulai via ADB, menunggu "
+                            + "binder… (" + lastError + ")";
+                    synchronized (this) { lastSpawnAt = 0; }
+                    return;
+                }
             }
             spawnFailed = true;
             lastError = error;
@@ -160,14 +192,14 @@ public final class MuseDaemon {
                         + "Mulai Kerja lagi";
             }
             audit.log("daemon bawaan: " + state);
-            ShizukuHelper.get(context, audit).onDaemonSpawnFailed();
+            DaemonHelper.get(context, audit).onDaemonSpawnFailed();
         } catch (Exception e) {
             spawnFailed = true;
             lastError = e.getClass().getSimpleName() + ": "
                     + String.valueOf(e.getMessage());
             state = "daemon bawaan gagal: " + lastError;
             audit.log("daemon bawaan spawn gagal: " + lastError);
-            ShizukuHelper.get(context, audit).onDaemonSpawnFailed();
+            DaemonHelper.get(context, audit).onDaemonSpawnFailed();
         } finally {
             synchronized (this) { spawning = false; }
         }
@@ -203,8 +235,8 @@ public final class MuseDaemon {
             daemon.spawnFailed = false;
             daemon.lastError = "";
             daemon.state = "daemon bawaan jalan (UID " + uid
-                    + "), tanpa aplikasi Shizuku";
-            ShizukuHelper.get(context, bridge.audit())
+                    + "), tanpa aplikasi pihak ketiga";
+            DaemonHelper.get(context, bridge.audit())
                     .onDaemonBinder(binder);
         } catch (Exception ignored) {}
     }
@@ -235,7 +267,7 @@ public final class MuseDaemon {
             out.put("note", "Daemon privileged bawaan Muse Manager "
                     + "(ADB Wireless Debugging pairing sekali, tanpa "
                     + "root, jalan sebagai shell UID 2000). "
-                    + "Aplikasi Shizuku hanya cadangan.");
+                    + "Aplikasi daemon ADB hanya cadangan.");
         } catch (Exception ignored) {}
         return out;
     }

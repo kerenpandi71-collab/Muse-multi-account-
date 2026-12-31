@@ -31,15 +31,14 @@ public final class BridgeWorkService extends Service {
         startForegroundCompat(bridge);
         if (bridge.isRunning()) {
             // Dipanggil panel sesudah bridge jalan: cukup jaga proses,
-            // jangan startWork ulang / tunggu Shizuku lagi.
+            // jangan startWork ulang / tunggu daemon ADB lagi.
             return START_STICKY;
         }
         new Thread(() -> {
-            // Shizuku sesudah restart sering belum jalan: coba beberapa kali
+            // daemon ADB sesudah restart sering belum jalan: coba beberapa kali
             // sebelum menyerah jujur. Bridge tetap hidup duluan supaya token
             // lama langsung bisa dipakai begitu Tailscale nyala.
-            ShizukuHelper shizuku = ShizukuHelper.get(this, bridge.audit());
-            shizuku.initListeners();
+            DaemonHelper daemon = DaemonHelper.get(this, bridge.audit());
             // Daemon bawaan hidup sendiri sesudah restart lewat ADB
             // nirkabel (pairing sekali, auto-reconnect mDNS).
             MuseDaemon.get(this, bridge.audit()).ensureStarted();
@@ -50,11 +49,11 @@ public final class BridgeWorkService extends Service {
                 if (wait > 0) {
                     try { Thread.sleep(wait); } catch (Exception ignored) {}
                 }
-                if (shizuku.granted()) break;
+                if (daemon.daemonBound()) break;
             }
             boolean overlay = Build.VERSION.SDK_INT < 23
                     || Settings.canDrawOverlays(this);
-            if (!shizuku.granted()) {
+            if (!daemon.daemonBound()) {
                 bridge.setBootNote("Bridge hidup, daemon bawaan sedang "
                         + "dihidupkan lewat ADB nirkabel. Token agent lama "
                         + "tetap berlaku, tanpa kode baru.");
@@ -69,7 +68,7 @@ public final class BridgeWorkService extends Service {
             startForegroundCompat(bridge);
             bridge.audit().log("ruang kerja hidup via foreground service"
                     + (fromBoot ? " sesudah restart" : "")
-                    + ", shizukuGranted=" + shizuku.granted()
+                    + ", daemonBound=" + daemon.daemonBound()
                     + ", overlay=" + overlay);
         }, "muse-bridge-boot-start").start();
         return START_STICKY;

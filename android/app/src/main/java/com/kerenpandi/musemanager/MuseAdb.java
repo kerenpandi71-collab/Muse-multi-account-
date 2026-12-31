@@ -35,10 +35,10 @@ import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Klien ADB bawaan Muse Manager (Wireless Debugging, tanpa root,
- * tanpa aplikasi Shizuku): pairing SPAKE2+TLS sekali lewat kode
+ * tanpa aplikasi pihak ketiga): pairing SPAKE2+TLS sekali lewat kode
  * 6 digit, sesudah itu auto-reconnect lewat mDNS tiap daemon mati/
  * restart, lalu daemon MuseDaemonMain dihidupkan sebagai shell
- * UID 2000 persis cara Shizuku. Protokol ADB dari libadb-android
+ * UID 2000 persis cara daemon ADB. Protokol ADB dari libadb-android
  * 3.1.1 (Apache-2.0, di-vendor di io.github.muntashirakon.adb).
  *
  * Kunci RSA + sertifikat self-signed persisten di file privat
@@ -68,7 +68,7 @@ public final class MuseAdb extends AbsAdbConnectionManager {
     private WifiManager.MulticastLock multicastLock;
 
     // mDNS butuh MulticastLock di banyak ROM (tanpa ini paket multicast
-    // dibuang WiFi, port pairing tidak pernah ketemu). Shizuku memegang
+    // dibuang WiFi, port pairing tidak pernah ketemu). daemon ADB memegang
     // lock yang sama selama discovery. Refcount manual: pairing +
     // auto-connect bisa tumpang tindih.
     private int multicastRefs;
@@ -370,6 +370,51 @@ public final class MuseAdb extends AbsAdbConnectionManager {
     public String lastConnectError() { return lastConnectError; }
 
     public String spawnDaemon(String apkPath, String token) {
+        String error = spawnDaemonOnce(apkPath, token);
+        if (error != null && !"PAIRING_REQUIRED".equals(error)) {
+            // Koneksi ADB basi (adbd restart/port berubah) terlihat
+            // terhubung tapi stream ditolak "actively rejected":
+            // putus total dan sambung ulang sekali, jangan macet
+            // di koneksi mati yang sama tiap retry.
+            audit.log("adb: spawn gagal (" + error
+                    + "), putus koneksi basi dan coba lagi");
+            try { disconnect(); } catch (Exception ignored) {}
+            error = spawnDaemonOnce(apkPath, token);
+        }
+        return error;
+    }
+
+    /** Diagnostik daemon dari shell ADB buat status panel/bridge. */
+    public String daemonDiag() {
+        try {
+            if (!connectDaemonAdb()) return "adb tidak terhubung";
+            String out = shell("echo pid=$(cat "
+                    + "/data/local/tmp/muse-manager-daemon.pid 2>/dev/null); "
+                    + "tail -15 /data/local/tmp/muse-daemon.log 2>/dev/null; "
+                    + "echo MUSE_DAEMON_DIAG", 10_000);
+            String diag = out.replace("MUSE_DAEMON_DIAG", "")
+                    .trim().replace('\n', ' ');
+            return diag.length() > 500
+                    ? diag.substring(diag.length() - 500) : diag;
+        } catch (Exception e) {
+            try { disconnect(); } catch (Exception ignored) {}
+            return e.getClass().getSimpleName() + ": " + e.getMessage();
+        }
+    }
+
+    /** Bunuh daemon lama yang hidup tapi binder-nya tidak diterima. */
+    public void killDaemon() {
+        try {
+            if (!connectDaemonAdb()) return;
+            shell("kill $(cat /data/local/tmp/muse-manager-daemon.pid) "
+                    + "2>/dev/null; echo MUSE_DAEMON_KILLED", 10_000);
+        } catch (Exception e) {
+            audit.log("adb: bunuh daemon lama gagal: " + e.getMessage());
+            try { disconnect(); } catch (Exception ignored) {}
+        }
+    }
+
+    private String spawnDaemonOnce(String apkPath, String token) {
         try {
             if (!connectDaemonAdb()) {
                 return "ADB belum terhubung (Debugging nirkabel mati?)"
@@ -385,15 +430,28 @@ public final class MuseAdb extends AbsAdbConnectionManager {
                     + "if [ \"$(cat \"$VERF\" 2>/dev/null)\" = \""
                     + MuseDaemon.DAEMON_VERSION + "\" ]; then echo MUSE_DAEMON_ALIVE; exit 0; fi; "
                     + "kill $(cat \"$PIDF\") 2>/dev/null; sleep 1; fi; "
-                    + "setsid sh -c 'CLASSPATH=" + apkPath
-                    + " exec app_process /system/bin "
+                    // Path APK Android 15 berbentuk ~~hash==/.. :
+                    // tanpa kutip, tilde di assignment shell
+                    // mengembang jadi home dan CLASSPATH salah,
+                    // daemon tidak pernah hidup.
+                    + "setsid sh -c 'CLASSPATH=\"" + apkPath
+                    + "\" exec app_process /system/bin "
                     + "com.kerenpandi.musemanager.MuseDaemonMain' "
                     + "</dev/null >>/data/local/tmp/muse-daemon.log 2>&1 & "
-                    + "echo MUSE_DAEMON_STARTED";
+                    + "sleep 3; "
+                    + "if [ -f \"$PIDF\" ] && kill -0 $(cat \"$PIDF\") "
+                    + "2>/dev/null; then echo MUSE_DAEMON_STARTED; "
+                    + "else echo MUSE_DAEMON_FAILED; "
+                    + "tail -20 /data/local/tmp/muse-daemon.log; fi";
             String out = shell(script, 20_000);
             audit.log("adb: spawn daemon -> " + out.trim());
-            if (out.contains("MUSE_DAEMON_")) return null;
-            return "perintah spawn daemon tidak terkonfirmasi: " + out.trim();
+            if (out.contains("MUSE_DAEMON_STARTED")
+                    || out.contains("MUSE_DAEMON_ALIVE")) return null;
+            String diag = out.trim().replace('\n', ' ');
+            if (diag.length() > 400) {
+                diag = diag.substring(diag.length() - 400);
+            }
+            return "daemon tidak hidup sesudah spawn: " + diag;
         } catch (io.github.muntashirakon.adb.AdbPairingRequiredException e) {
             return "PAIRING_REQUIRED";
         } catch (Exception e) {
@@ -415,8 +473,12 @@ public final class MuseAdb extends AbsAdbConnectionManager {
                     int n = in.read(chunk, 0, Math.min(chunk.length, avail));
                     if (n < 0) break;
                     buf.write(chunk, 0, n);
-                    if (buf.toString(StandardCharsets.UTF_8.name())
-                            .contains("MUSE_DAEMON_")) break;
+                    String soFar = buf.toString(StandardCharsets.UTF_8.name());
+                    if (soFar.contains("MUSE_DAEMON_STARTED")
+                            || soFar.contains("MUSE_DAEMON_ALIVE")
+                            || soFar.contains("MUSE_DAEMON_DIAG")
+                            || soFar.contains("MUSE_DAEMON_KILLED")
+                            || soFar.contains("MUSE_DAEMON_ID")) break;
                 } else if (stream.isClosed()) {
                     break;
                 } else {
@@ -432,7 +494,7 @@ public final class MuseAdb extends AbsAdbConnectionManager {
     /**
      * Pairing sekali: cari port pairing lewat mDNS, tampilkan
      * notifikasi berkotak kode (pengguna sedang di layar Debugging
-     * nirkabel, kode 6 digit diketik di notifikasi persis Shizuku).
+     * nirkabel, kode 6 digit diketik di notifikasi persis daemon ADB).
      */
     public synchronized void startPairingDiscovery() {
         if (pairingMdns != null) {

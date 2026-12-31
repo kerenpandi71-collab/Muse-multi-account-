@@ -204,8 +204,8 @@ public final class BridgeMcp {
                 body.put("command", args.optString("command", ""));
                 // ChatGPT: shell daemon bawaan UID 2000 atau Termux,
                 // destruktif selalu ditolak tanpa konfirmasi.
-                String shell = args.optString("shell", "shizuku");
-                body.put("shell", "termux".equals(shell) ? "termux" : "shizuku");
+                String shell = args.optString("shell", "daemon");
+                body.put("shell", "termux".equals(shell) ? "termux" : "daemon");
                 body.put("confirmDestructive",
                         !chatgpt && args.optBoolean("confirmDestructive"));
                 body.put("timeoutSec", args.optInt("timeoutSec", 0));
@@ -268,7 +268,7 @@ public final class BridgeMcp {
         // Whitelist ringkas: status penuh belasan KB lewat tunnel
         // gratis bikin ChatGPT timeout/internal error sesudah
         // beberapa tool. Yang dipertahankan hanya yang dibutuhkan
-        // ChatGPT buat lanjut: layar sendiri, 4 slot, Shizuku,
+        // ChatGPT buat lanjut: layar sendiri, 4 slot, daemon ADB,
         // tunnel, aksesibilitas.
         try {
             JSONObject slim = new JSONObject();
@@ -279,13 +279,13 @@ public final class BridgeMcp {
             for (String k : keep) {
                 if (body.has(k)) slim.put(k, body.opt(k));
             }
-            JSONObject shizuku = body.optJSONObject("shizuku");
-            if (shizuku != null) {
-                slim.put("shizuku", new JSONObject()
-                        .put("granted", shizuku.optBoolean("granted"))
-                        .put("userServiceBound",
-                                shizuku.optBoolean("userServiceBound"))
-                        .put("state", shizuku.optString("state", "")));
+            JSONObject daemon = body.optJSONObject("daemon");
+            if (daemon != null) {
+                slim.put("daemon", new JSONObject()
+                        .put("granted", daemon.optBoolean("granted"))
+                        .put("daemonBound",
+                                daemon.optBoolean("daemonBound"))
+                        .put("state", daemon.optString("state", "")));
             }
             JSONObject chatgpt = body.optJSONObject("chatgpt");
             if (chatgpt != null) {
@@ -444,7 +444,7 @@ public final class BridgeMcp {
                 "OCR layar kamu via tesseract Termux bila terinstall.",
                 schema()));
         tools.put(tool("terminal",
-                "Terminal shell shizuku (uid 2000) atau termux (bash+pkg). "
+                "Terminal shell daemon (uid 2000) atau termux (bash+pkg). "
                 + "Perintah destruktif ditolak tanpa confirmDestructive "
                 + "sesudah konfirmasi eksplisit pengguna.",
                 schema("command!", "shell", "confirmDestructive", "timeoutSec")));
@@ -489,7 +489,7 @@ public final class BridgeMcp {
             if (t != null && CHATGPT_TOOLS.contains(t.optString("name"))) {
                 if ("terminal".equals(t.optString("name"))) {
                     t.put("description",
-                            "Terminal Muse Manager: shell=shizuku = "
+                            "Terminal Muse Manager: shell=daemon = "
                             + "daemon bawaan UID 2000 (am/pm/dumpsys "
                             + "jalan, force-stop bisa), shell=termux = "
                             + "bash+pkg Termux terintegrasi. Perintah "

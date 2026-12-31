@@ -30,7 +30,7 @@ import javax.net.ssl.SSLServerSocket;
 import javax.net.ssl.SSLSocket;
 
 // https://github.com/aosp-mirror/platform_system_core/blob/android-11.0.0_r1/adb/pairing_connection/pairing_connection.cpp
-// Also based on Shizuku's implementation
+// Also based on a maintained ADB pairing implementation
 public final class PairingConnectionCtx implements Closeable {
     public static final String TAG = PairingConnectionCtx.class.getSimpleName();
 

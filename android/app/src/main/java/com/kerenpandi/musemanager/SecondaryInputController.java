@@ -13,7 +13,7 @@ import org.json.JSONObject;
  * Input khusus layar agent pemanggil. Setiap operasi wajib displayId
  * eksplisit yang sama dengan layar agent itu sendiri (expectedDisplayId
  * dari sesi alokasi): display layar utama (0) dan layar agent lain
- * ditolak fail-closed. Tanpa izin sistem/Shizuku hasil jujurnya
+ * ditolak fail-closed. Tanpa izin sistem/daemon ADB hasil jujurnya
  * "unsupported" — TIDAK PERNAH dialihkan ke layar utama/lain.
  */
 public final class SecondaryInputController {
@@ -49,7 +49,7 @@ public final class SecondaryInputController {
                     float x = clamp(body.optDouble("x", -1), SecondaryDisplayManager.WIDTH);
                     float y = clamp(body.optDouble("y", -1), SecondaryDisplayManager.HEIGHT);
                     // Jalur akurat: gesture aksesibilitas display kedua,
-                    // fallback injeksi Shizuku bila belum aktif/gagal.
+                    // fallback injeksi daemon ADB bila belum aktif/gagal.
                     injected = BridgeAccessibilityService.gestureTapSwipe(
                             context, target, x, y, x, y, 80);
                     if (!injected) {
@@ -140,7 +140,7 @@ public final class SecondaryInputController {
             out.put("supported", injected);
             out.put("displayId", target);
             out.put("result", lastResult);
-            if (!injected) out.put("note", "Input independen belum tersedia (perlu izin sistem/Shizuku UserService). Tidak dialihkan ke layar utama.");
+            if (!injected) out.put("note", "Input independen belum tersedia (perlu izin sistem/daemon ADB daemon service). Tidak dialihkan ke layar utama.");
         } catch (Exception e) {
             lastResult = "error: " + e.getMessage();
             audit.log("input ditolak: " + lastResult);
@@ -177,7 +177,7 @@ public final class SecondaryInputController {
     }
 
     private boolean injectMotion(int displayId, int action, float x, float y, long when) {
-        if (ShizukuHelper.get(context, audit).injectMotionViaService(displayId, action, x, y)) {
+        if (DaemonHelper.get(context, audit).injectMotionViaService(displayId, action, x, y)) {
             return true;
         }
         MotionEvent event = MotionEvent.obtain(when, when, action, x, y, 0);
@@ -191,8 +191,8 @@ public final class SecondaryInputController {
     }
 
     private boolean injectKey(int displayId, int keyCode, long when) {
-        ShizukuHelper helper = ShizukuHelper.get(context, audit);
-        if (helper.userServiceBound()) {
+        DaemonHelper helper = DaemonHelper.get(context, audit);
+        if (helper.daemonBound()) {
             return helper.injectKeyViaService(displayId, keyCode, KeyEvent.ACTION_DOWN)
                     && helper.injectKeyViaService(displayId, keyCode, KeyEvent.ACTION_UP);
         }
@@ -233,7 +233,7 @@ public final class SecondaryInputController {
             out.put("mode", "explicit_display_only");
             out.put("fallbackToMainDisplay", false);
             out.put("lastResult", lastResult);
-            out.put("note", "Injeksi memerlukan izin sistem atau Shizuku UserService; kegagalan dilaporkan unsupported, bukan dialihkan.");
+            out.put("note", "Injeksi memerlukan izin sistem atau daemon ADB daemon service; kegagalan dilaporkan unsupported, bukan dialihkan.");
         } catch (Exception ignored) {}
         return out;
     }

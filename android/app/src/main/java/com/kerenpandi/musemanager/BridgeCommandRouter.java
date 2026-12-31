@@ -574,8 +574,8 @@ public final class BridgeCommandRouter {
                     String command = body == null ? null : body.optString("command", null);
                     boolean confirmed = body != null && body.optBoolean("confirmDestructive");
                     int timeout = body == null ? 0 : body.optInt("timeoutSec", 0);
-                    String shell = body == null ? "shizuku"
-                            : body.optString("shell", "shizuku");
+                    String shell = body == null ? "daemon"
+                            : body.optString("shell", "daemon");
                     audit.log(tag + "terminal[" + shell + "] jalan");
                     JSONObject result = BridgeTerminal.run(
                             bridge.context(), audit, command, confirmed, timeout, shell);
@@ -585,11 +585,11 @@ public final class BridgeCommandRouter {
                 }
                 case "POST /v1/force-stop": {
                     String pkg = body == null ? "" : body.optString("package", "");
-                    String out = bridge.shizuku().forceStopViaService(pkg);
+                    String out = bridge.daemon().forceStopViaService(pkg);
                     if (out == null) {
                         return new Response(400, new JSONObject()
                                 .put("ok", false)
-                                .put("error", "daemon bawaan/UserService belum "
+                                .put("error", "daemon bawaan/daemon service belum "
                                         + "terikat; tap Mulai Kerja dulu"));
                     }
                     JSONObject result = new JSONObject(out);

@@ -6,12 +6,12 @@ import java.util.regex.Pattern;
 import org.json.JSONObject;
 
 /**
- * Terminal serba guna Ruang Kerja: perintah jalan di UserService Shizuku
+ * Terminal serba guna Ruang Kerja: perintah jalan di daemon service daemon ADB
  * (shell uid 2000), bukan root Termux dan bukan proses aplikasi.
  *
  * Pengaman: perintah destruktif TIDAK jalan diam-diam. Dari bridge wajib
  * flag confirmDestructive (artinya pengguna sudah konfirmasi eksplisit di
- * chat); dari panel wajib dialog konfirmasi. UserService memeriksa ulang
+ * chat); dari panel wajib dialog konfirmasi. daemon service memeriksa ulang
  * dengan classifier yang sama (defense in depth). Proses sistem tidak
  * boleh disentuh.
  */
@@ -72,15 +72,15 @@ public final class BridgeTerminal {
     }
 
     /**
-     * Jalankan lewat UserService. confirmed = pengguna sudah konfirmasi
+     * Jalankan lewat daemon service. confirmed = pengguna sudah konfirmasi
      * eksplisit (dialog panel / flag bridge sesudah konfirmasi chat).
      */
     public static JSONObject run(Context context, BridgeAuditLogger audit,
                                  String command, boolean confirmed, int timeoutSec) {
-        return run(context, audit, command, confirmed, timeoutSec, "shizuku");
+        return run(context, audit, command, confirmed, timeoutSec, "daemon");
     }
 
-    /** shell: "shizuku" (shell uid 2000) atau "termux" (bash PRoot). */
+    /** shell: "daemon" (shell uid 2000) atau "termux" (bash PRoot). */
     public static JSONObject run(Context context, BridgeAuditLogger audit,
                                  String command, boolean confirmed, int timeoutSec,
                                  String shell) {
@@ -103,7 +103,7 @@ public final class BridgeTerminal {
                                 + ") butuh konfirmasi eksplisit pengguna");
             }
             boolean termux = "termux".equals(shell);
-            audit.log("terminal jalan [" + (termux ? "termux" : "shizuku") + "]"
+            audit.log("terminal jalan [" + (termux ? "termux" : "daemon") + "]"
                     + (reason != null ? " [destruktif terkonfirmasi: "
                     + reason + "]" : ""));
             if (termux) {
@@ -123,12 +123,15 @@ public final class BridgeTerminal {
                         + (guest.optBoolean("timedOut") ? " TIMEOUT" : ""));
                 return guest;
             }
-            String shellOut = ShizukuHelper.get(context, audit)
+            String shellOut = DaemonHelper.get(context, audit)
                     .terminalViaService(cmd, confirmed, clampTimeout(timeoutSec));
             if (shellOut == null || shellOut.isEmpty()) {
                 return out.put("ok", false).put("error",
-                        "terminal belum bisa: daemon bawaan belum terikat. "
-                                + "Tap Mulai Kerja, pairing ADB sekali bila "
+                        "terminal belum bisa: daemon bawaan belum terikat "
+                                + "sesudah ditunggu 40 detik ("
+                                + DaemonHelper.get(context, audit).state()
+                                + "). Pastikan Debugging nirkabel nyala, "
+                                + "tap Mulai Kerja, pairing ADB sekali bila "
                                 + "pop-up muncul.");
             }
             JSONObject parsed = new JSONObject(shellOut);
@@ -149,7 +152,7 @@ public final class BridgeTerminal {
     public static JSONObject stop(Context context, BridgeAuditLogger audit) {
         JSONObject out = new JSONObject();
         try {
-            boolean stopped = ShizukuHelper.get(context, audit).terminalStopViaService()
+            boolean stopped = DaemonHelper.get(context, audit).terminalStopViaService()
                     | BridgeTermux.stopRunning();
             audit.log("terminal STOP proses diminta, hasil=" + stopped);
             out.put("ok", true).put("stopped", stopped);

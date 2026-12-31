@@ -13,8 +13,7 @@
     "@capacitor/cli": "^7.4.3",
     "@capacitor/core": "^7.4.3",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0",
-    "muse-shizuku-plugin": "file:plugins/muse-shizuku"
+    "react-dom": "^19.1.0"
   },
   "devDependencies": {
     "@types/react": "^19.1.8",

@@ -173,9 +173,9 @@ public final class AndroidControlBridge {
     }
 
     /**
-     * Upgrade layar ke jalur Shizuku begitu UserService terikat/terikat
+     * Upgrade layar ke jalur daemon ADB begitu daemon service terikat/terikat
      * ulang. Satu Runnable yang sama didaftarkan sekali (dedupe di
-     * ShizukuHelper), jadi rebind sesudah update/restart otomatis
+     * DaemonHelper), jadi rebind sesudah update/restart otomatis
      * meng-upgrade layar privat fallback tanpa Mulai Kerja ulang.
      */
     private final Runnable upgradeDisplayOnBound = this::upgradeDisplayOnBound;
@@ -198,18 +198,17 @@ public final class AndroidControlBridge {
     public synchronized JSONObject startWork() {
         JSONObject out = start(false);
         if (!running) return out;
-        ShizukuHelper shizuku = ShizukuHelper.get(context, audit);
-        shizuku.initListeners();
-        // Bind/retry UserService; callback upgrade meng-upgrade layar
+        DaemonHelper daemon = DaemonHelper.get(context, audit);
+        // Bind/retry daemon service; callback upgrade meng-upgrade layar
         // teralokasi begitu terikat. Layar sendiri dibuat malas saat
         // agent pertama butuh (maks 4, satu per agent).
-        shizuku.bindUserService(upgradeDisplayOnBound);
+        daemon.onBound(upgradeDisplayOnBound);
         showWorkNotification();
         return statusJson();
     }
 
-    public ShizukuHelper shizuku() {
-        return ShizukuHelper.get(context, audit);
+    public DaemonHelper daemon() {
+        return DaemonHelper.get(context, audit);
     }
 
     public synchronized void stop() {
@@ -345,7 +344,7 @@ public final class AndroidControlBridge {
             out.put("lastPairFailReason", auth.lastPairFailReason());
             out.put("device", Build.MANUFACTURER + " " + Build.MODEL);
             out.put("androidApi", Build.VERSION.SDK_INT);
-            out.put("shizuku", displays.shizukuStatus());
+            out.put("daemon", displays.daemonStatus());
             // Kompat klien lama: secondaryDisplay = layar agent pemanggil
             // sendiri (panel tanpa agent = layar utama aktif).
             out.put("secondaryDisplay", caller == null
@@ -376,9 +375,9 @@ public final class AndroidControlBridge {
 
     /** Daftar aplikasi launcher terinstall: nama tampil + package, urut nama. */
     public JSONObject appsJson() {
-        // Jalur utama: UserService shell (visibilitas paket penuh).
+        // Jalur utama: daemon service shell (visibilitas paket penuh).
         try {
-            String shell = ShizukuHelper.get(context, audit).appsViaService();
+            String shell = DaemonHelper.get(context, audit).appsViaService();
             if (shell != null && !shell.isEmpty()) {
                 JSONObject parsed = new JSONObject(shell);
                 if (parsed.optBoolean("ok")) return parsed;
@@ -427,7 +426,7 @@ public final class AndroidControlBridge {
 
     /**
      * Teks/tombol layar kedua. Jalur utama aksesibilitas resmi (node persis,
-     * hanya jendela display kedua); fallback uiautomator Shizuku terverifikasi.
+     * hanya jendela display kedua); fallback uiautomator daemon ADB terverifikasi.
      */
     public JSONObject uiJson(BridgeDisplayPool.Session session) {
         JSONObject out = new JSONObject();
@@ -445,7 +444,7 @@ public final class AndroidControlBridge {
                 audit.log("ui aksesibilitas belum terbukti, fallback uiautomator: "
                         + a11y.optString("error", "?"));
             }
-            String shell = ShizukuHelper.get(context, audit).uiViaService(
+            String shell = DaemonHelper.get(context, audit).uiViaService(
                     manager.launchedPackage(),
                     SecondaryDisplayManager.WIDTH,
                     SecondaryDisplayManager.HEIGHT, session.slot);
@@ -458,7 +457,7 @@ public final class AndroidControlBridge {
             out.put("ok", false);
             out.put("displayId", manager.displayId());
             out.put("slot", session.slot);
-            out.put("error", "teks UI tidak tersedia: UserService Shizuku belum terikat; "
+            out.put("error", "teks UI tidak tersedia: daemon service daemon ADB belum terikat; "
                     + "pakai GET /v1/screen.jpg buat melihat layar kamu");
         } catch (Exception e) {
             try { out.put("ok", false).put("error", String.valueOf(e.getMessage())); }
@@ -529,11 +528,11 @@ public final class AndroidControlBridge {
         return out;
     }
 
-    /** Laporan RAM; utama via Shizuku shell, fallback /proc/meminfo. */
+    /** Laporan RAM; utama via daemon ADB shell, fallback /proc/meminfo. */
     public JSONObject ramJson() {
         JSONObject out = new JSONObject();
         try {
-            String shell = ShizukuHelper.get(context, audit).ramViaService();
+            String shell = DaemonHelper.get(context, audit).ramViaService();
             if (shell != null && !shell.isEmpty()) return new JSONObject(shell);
             long total = 0, avail = 0, free = 0, swapTotal = 0, swapFree = 0;
             String text = new String(java.nio.file.Files.readAllBytes(
@@ -557,7 +556,7 @@ public final class AndroidControlBridge {
                .put("swapUsedKb", Math.max(0, swapTotal - swapFree))
                .put("availablePercent", pct)
                .put("kandas", pct < 15 || avail < 512 * 1024)
-               .put("note", "daftar proses teratas butuh UserService Shizuku terikat");
+               .put("note", "daftar proses teratas butuh daemon service daemon ADB terikat");
         } catch (Exception e) {
             try { out.put("ok", false).put("error", String.valueOf(e.getMessage())); }
             catch (Exception ignored) {}

@@ -13,13 +13,13 @@ import java.nio.charset.StandardCharsets;
 /**
  * Proses daemon privileged bawaan Muse Manager. Dihidupkan aplikasi
  * lewat ADB Wireless Debugging sebagai app_process uid shell 2000
- * persis Shizuku (tanpa root). Binder BridgeUserService diserahkan ke
+ * persis daemon ADB (tanpa root). Binder BridgeDaemonService diserahkan ke
  * aplikasi lewat broadcast eksplisit ber-token dan dikirim ulang
  * berkala supaya aplikasi restart/update langsung terhubung lagi.
  *
- * Protokol binder sama persis UserService Shizuku, jadi layar kedua,
+ * Protokol binder sama persis daemon service daemon ADB, jadi layar kedua,
  * input, launch, terminal UID 2000, dan force-stop jalan tanpa
- * aplikasi Shizuku sama sekali.
+ * aplikasi daemon ADB sama sekali.
  */
 public final class MuseDaemonMain {
     private static final String PKG = "com.kerenpandi.musemanager";
@@ -56,7 +56,7 @@ public final class MuseDaemonMain {
         Context appContext = systemContext.createPackageContext(PKG,
                 Context.CONTEXT_INCLUDE_CODE
                         | Context.CONTEXT_IGNORE_SECURITY);
-        BridgeUserService service = new BridgeUserService(appContext);
+        BridgeDaemonService service = new BridgeDaemonService(appContext);
 
         // Kirim binder sekarang + berkala: aplikasi yang baru restart,
         // update, atau baru tap Mulai Kerja langsung menerima tanpa
@@ -114,7 +114,7 @@ public final class MuseDaemonMain {
     }
 
     private static void sendBinder(Context context,
-                                   BridgeUserService service,
+                                   BridgeDaemonService service,
                                    String token) {
         Intent intent = new Intent(MuseDaemon.ACTION_BINDER);
         intent.setComponent(new ComponentName(PKG,

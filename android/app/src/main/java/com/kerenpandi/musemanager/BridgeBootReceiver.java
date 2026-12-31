@@ -11,7 +11,7 @@ import android.os.Bundle;
  * Autostart sesudah restart (dan sesudah update aplikasi): bila Ruang Kerja
  * sebelumnya aktif dan pengguna tidak menekan STOP, bridge + layar kedua
  * hidup sendiri. Token agent persisten, jadi cukup Tailscale nyala —
- * tidak perlu kode pairing baru. Bila Shizuku belum jalan sesudah restart,
+ * tidak perlu kode pairing baru. Bila daemon ADB belum jalan sesudah restart,
  * service tetap menghidupkan bridge dan notifikasi/panel jujur soal
  * langkah satu tap Mulai Kerja.
  */

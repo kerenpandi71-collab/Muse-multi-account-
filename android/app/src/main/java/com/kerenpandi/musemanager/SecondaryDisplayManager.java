@@ -46,9 +46,9 @@ public final class SecondaryDisplayManager {
     private volatile String launchedPackage = "";
     private volatile boolean launchVerified;
     private volatile int externalDisplayId = -1;
-    private volatile boolean viaShizuku;
-    private volatile String shizukuDisplayError = "";
-    private volatile String shizukuDisplayMode = "";
+    private volatile boolean viaDaemon;
+    private volatile String daemonDisplayError = "";
+    private volatile String daemonDisplayMode = "";
     private volatile String imeDiag = "";
     private volatile String lastScreenshotId = "";
     private volatile int screenshotCounter = 0;
@@ -85,29 +85,33 @@ public final class SecondaryDisplayManager {
             // maxImages=1: hemat RAM (4 layar x buffer 720x1280).
             // Frame lama dibuang acquireLatestImage, preview tetap jalan.
             imageReader = ImageReader.newInstance(WIDTH, HEIGHT, PixelFormat.RGBA_8888, 1);
-            // Jalur utama: UserService Shizuku (shell) membuat layar kedua publik.
-            ShizukuHelper shizuku = ShizukuHelper.get(context, audit);
-            if (shizuku.userServiceBound()) {
-                int id = shizuku.createDisplayViaService(
+            // Jalur utama: daemon service daemon ADB (shell) membuat layar kedua publik.
+            DaemonHelper daemon = DaemonHelper.get(context, audit);
+            // Daemon sedang dihidupkan via ADB: tunggu binder dulu
+            // supaya layar langsung publik, bukan private fallback
+            // yang menolak launch aplikasi lain.
+            if (!daemon.daemonBound()) daemon.awaitBound(30_000);
+            if (daemon.daemonBound()) {
+                int id = daemon.createDisplayViaService(
                         imageReader.getSurface(), WIDTH, HEIGHT, DENSITY_DPI,
                         slot);
                 if (id > 0) {
                     externalDisplayId = id;
-                    viaShizuku = true;
-                    shizukuDisplayMode = shizuku.lastDisplayMode(slot);
-                    imeDiag = shizuku.lastCreateDiag();
-                    shizukuDisplayError = "";
+                    viaDaemon = true;
+                    daemonDisplayMode = daemon.lastDisplayMode(slot);
+                    imeDiag = daemon.lastCreateDiag();
+                    daemonDisplayError = "";
                     lastError = "";
                     imageReader.setOnImageAvailableListener(reader -> capture(reader), main);
-                    audit.log("layar " + slot + " (" + ownerLabel + ") via Shizuku id=" + id);
+                    audit.log("layar " + slot + " (" + ownerLabel + ") via daemon ADB id=" + id);
                     return status();
                 }
                 // Jangan telan errornya: fallback privat di bawah hanya
                 // status jujur, tidak bisa launch aplikasi lain.
-                shizukuDisplayError = shizuku.lastCreateError(slot);
-                audit.log("layar Shizuku gagal, fallback privat: " + shizukuDisplayError);
+                daemonDisplayError = daemon.lastCreateError(slot);
+                audit.log("layar daemon ADB gagal, fallback privat: " + daemonDisplayError);
             } else {
-                shizukuDisplayError = "UserService belum terikat (" + shizuku.state()
+                daemonDisplayError = "daemon service belum terikat (" + daemon.state()
                         + "); bind/retry otomatis berjalan, layar upgrade sendiri begitu terikat";
             }
             imageReader.setOnImageAvailableListener(reader -> capture(reader), main);
@@ -137,9 +141,9 @@ public final class SecondaryDisplayManager {
             }
             if (virtualDisplay == null && last != null) throw last;
             if (virtualDisplay == null) throw new IllegalStateException("createVirtualDisplay mengembalikan null");
-            viaShizuku = false;
-            lastError = shizukuDisplayError.isEmpty() ? ""
-                    : "layar privat fallback (tidak bisa buka aplikasi lain): " + shizukuDisplayError;
+            viaDaemon = false;
+            lastError = daemonDisplayError.isEmpty() ? ""
+                    : "layar privat fallback (tidak bisa buka aplikasi lain): " + daemonDisplayError;
             audit.log("layar " + slot + " privat dibuat id=" + virtualDisplay.getDisplay().getDisplayId());
             return status();
         } catch (Throwable e) {
@@ -220,7 +224,7 @@ public final class SecondaryDisplayManager {
         return d != null && d.getState() != Display.STATE_OFF;
     }
 
-    public boolean viaShizuku() { return viaShizuku; }
+    public boolean viaDaemon() { return viaDaemon; }
 
     public String launchedPackage() { return launchedPackage; }
 
@@ -363,22 +367,33 @@ public final class SecondaryDisplayManager {
                            + "dibuka di layar kamu.");
                 return out;
             }
-            if (viaShizuku) {
+            if (!viaDaemon) {
+                // Layar private fallback dari saat daemon belum
+                // terikat: tunggu binder, upgrade layar ini sendiri,
+                // lalu launch. Tanpa ini launch ditolak selamanya
+                // sampai agent unlock/lock ulang.
+                DaemonHelper helper = DaemonHelper.get(context, audit);
+                if (helper.awaitBound(30_000)) {
+                    releaseLocked();
+                    start();
+                }
+            }
+            if (viaDaemon) {
                 // Launch dari shell pemilik display, bukan dari aplikasi ini.
-                String error = ShizukuHelper.get(context, audit).launchViaService(packageName, slot);
+                String error = DaemonHelper.get(context, audit).launchViaService(packageName, slot);
                 if (!error.isEmpty()) throw new IllegalStateException(error);
                 launchedPackage = packageName;
                 launchVerified = false;
-                out.put("ok", true).put("result", "launched_unverified_via_shizuku")
+                out.put("ok", true).put("result", "launched_unverified_via_daemon")
                    .put("package", packageName).put("displayId", displayId())
-                   .put("viaShizuku", true)
+                   .put("viaDaemon", true)
                    .put("note", "Intent dikirim shell ke display kedua; tidak ada fallback layar utama.");
                 return out;
             }
-            if (!viaShizuku) {
+            if (!viaDaemon) {
                 throw new IllegalStateException(
                         "layar kedua masih privat fallback, aplikasi lain tidak bisa dibuka di sana. "
-                        + "Mulai Kerja ulang sesudah Shizuku terikat. " + shizukuDisplayError);
+                        + "Mulai Kerja ulang sesudah daemon ADB terikat. " + daemonDisplayError);
             }
             PackageManager pm = context.getPackageManager();
             Intent intent;
@@ -394,7 +409,7 @@ public final class SecondaryDisplayManager {
                     | Intent.FLAG_ACTIVITY_NEW_DOCUMENT);
             ActivityOptions options = ActivityOptions.makeBasic();
             options.setLaunchDisplayId(displayId());
-            BridgeUserService.fullscreenOptions(options);
+            BridgeDaemonService.fullscreenOptions(options);
             context.startActivity(intent, options.toBundle());
             launchedPackage = packageName;
             launchVerified = false;
@@ -417,12 +432,12 @@ public final class SecondaryDisplayManager {
     }
 
     private void releaseLocked() {
-        // Release HANYA slot ini di UserService. Guard sisa overlay di
+        // Release HANYA slot ini di daemon service. Guard sisa overlay di
         // sana berjalan saat layar terakhir dilepas / STOP semua.
-        try { ShizukuHelper.get(context, audit).releaseDisplayViaService(slot); } catch (Throwable ignored) {}
+        try { DaemonHelper.get(context, audit).releaseDisplayViaService(slot); } catch (Throwable ignored) {}
         externalDisplayId = -1;
-        viaShizuku = false;
-        shizukuDisplayMode = "";
+        viaDaemon = false;
+        daemonDisplayMode = "";
         try { if (virtualDisplay != null) virtualDisplay.release(); } catch (Throwable ignored) {}
         virtualDisplay = null;
         try { if (imageReader != null) imageReader.close(); } catch (Throwable ignored) {}
@@ -461,70 +476,25 @@ public final class SecondaryDisplayManager {
             out.put("launchVerified", launchVerified);
             out.put("lastError", lastError);
             out.put("mainDisplayTouched", false);
-            out.put("viaShizuku", viaShizuku);
-            out.put("launchOtherAppsAllowed", viaShizuku && isActive());
+            out.put("viaDaemon", viaDaemon);
+            out.put("launchOtherAppsAllowed", viaDaemon && isActive());
             out.put("displayMode", !isActive() ? "none"
-                    : viaShizuku ? (shizukuDisplayMode.isEmpty()
-                            ? "shizuku_public_untrusted" : shizukuDisplayMode)
+                    : viaDaemon ? (daemonDisplayMode.isEmpty()
+                            ? "daemon_public_untrusted" : daemonDisplayMode)
                     : "private_fallback");
             // Jujur: jalur utama VirtualDisplay binder tidak tampil di
             // layar utama. Overlay display sistem hanya opt-in dan
             // jendelanya bisa tampil di layar utama; status apa adanya.
             out.put("overlayWindowOnMainPossible",
-                    shizukuDisplayMode.startsWith("shizuku_overlay_display"));
+                    daemonDisplayMode.startsWith("daemon_overlay_display"));
             out.put("overlayOptIn", false);
-            out.put("shizukuDisplayError", shizukuDisplayError);
+            out.put("daemonDisplayError", daemonDisplayError);
             out.put("imeDiag", imeDiag);
         } catch (Exception ignored) {}
         return out;
     }
 
-    public JSONObject shizukuStatus() {
-        JSONObject out = new JSONObject();
-        try {
-            boolean installed = false;
-            String version = "";
-            PackageManager pm = context.getPackageManager();
-            try {
-                version = pm.getPackageInfo("moe.shizuku.privileged.api", 0).versionName;
-                installed = true;
-            } catch (PackageManager.NameNotFoundException e) {
-                // Android 11+ package visibility menyembunyikan paket Shizuku dari
-                // getPackageInfo; izin API_V23 + intent manager tetap terdeteksi.
-                try {
-                    pm.getPermissionInfo("moe.shizuku.manager.permission.API_V23", 0);
-                    installed = true;
-                } catch (Exception ignored) {}
-                if (!installed) {
-                    try {
-                        Intent probe = new Intent("moe.shizuku.privileged.api.action.REQUEST_PERMISSION");
-                        probe.setPackage("moe.shizuku.privileged.api");
-                        installed = pm.resolveActivity(probe, 0) != null
-                                || pm.resolveContentProvider("moe.shizuku.privileged.api.shizuku", 0) != null;
-                    } catch (Exception ignored) {}
-                }
-            }
-            boolean apiPresent = true;
-            try { Class.forName("rikka.shizuku.Shizuku"); }
-            catch (ClassNotFoundException e) { apiPresent = false; }
-            out.put("installed", installed);
-            out.put("version", version == null ? "" : version);
-            out.put("apiDependencyPresent", apiPresent);
-            JSONObject helper = ShizukuHelper.get(context, audit).statusJson(installed);
-            out.put("binderAvailable", helper.optBoolean("binderAvailable"));
-            out.put("granted", helper.optBoolean("granted"));
-            out.put("userServiceBound", helper.optBoolean("userServiceBound"));
-            out.put("state", helper.optString("state"));
-            out.put("uid", helper.optInt("uid", -1));
-            out.put("userServiceSource", helper.optString("userServiceSource"));
-            out.put("daemon", helper.optJSONObject("daemon"));
-            out.put("note", !installed
-                    ? "Shizuku tidak terpasang."
-                    : apiPresent
-                    ? "Daemon bawaan Muse Manager jalur utama (UID 2000); "
-                            + "aplikasi Shizuku hanya cadangan."
-                    : "Shizuku terpasang. Binder/UserService butuh dependensi API + provider di manifest (workflow build), jadi input sistem belum bisa lewat Shizuku. Input tidak dialihkan ke layar utama.");
-        } catch (Exception ignored) {}
-        return out;
+    public JSONObject daemonStatus() {
+        return DaemonHelper.get(context, audit).statusJson();
     }
 }
