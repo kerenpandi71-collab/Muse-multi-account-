@@ -149,6 +149,10 @@ public class MuseWebActivity extends Activity {
     private LinearLayout downloadBar;
     private TextView downloadBarText;
     private Uri pendingCaptureUri;
+    private LinearLayout popupOverlay;
+    private WebView popupWebView;
+    private TextView popupTitle;
+    private boolean popupAwaitingFirstNavigation;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -570,6 +574,7 @@ public class MuseWebActivity extends Activity {
         }
         boolean dashboardWasOpen = bridgeDashboardView != null
                 && bridgeDashboardView.getParent() == contentFrame;
+        closePopup();
         contentFrame.removeAllViews();
         contentFrame.addView(selected, new FrameLayout.LayoutParams(-1, -1));
         if (!loadedProfiles.contains(profileId)) {
@@ -584,6 +589,139 @@ public class MuseWebActivity extends Activity {
         }
         bringBridgeChromeToFront();
         statusView.setText("Akun aktif: " + profileLabels.get(currentIndex) + "  ·  Geser daftar akun di atas");
+    }
+
+    private static boolean hostIs(String host, String domain) {
+        return host != null && (host.equals(domain) || host.endsWith("." + domain));
+    }
+
+    /**
+     * Login/OAuth harus tetap di WebView profil yang sama agar cookie dan
+     * callback tidak bocor ke browser utama atau profil lain. Tautan biasa
+     * di luar Muse dibuka ke browser; sebelumnya target=_blank masuk popup
+     * tersembunyi sehingga klik kartu GitHub terasa tidak terjadi apa-apa.
+     */
+    private static boolean isAuthUrl(Uri uri) {
+        if (uri == null) return false;
+        String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.US);
+        String path = uri.getPath() == null ? "" : uri.getPath().toLowerCase(Locale.US);
+        if (host.startsWith("login.") || host.startsWith("accounts.")
+                || host.startsWith("auth.") || host.startsWith("oauth.")
+                || hostIs(host, "accountscenter.meta.com")
+                || hostIs(host, "appleid.apple.com")) return true;
+        String[] authPaths = {"/login", "/signin", "/sign-in", "/oauth",
+                "/authorize", "/auth/", "/checkpoint", "/accountscenter",
+                "/connect", "/sso", "/saml"};
+        for (String marker : authPaths) {
+            if (path.equals(marker) || path.startsWith(marker + "/")
+                    || path.contains(marker + "/")) return true;
+        }
+        String query = uri.getQuery() == null ? "" : uri.getQuery().toLowerCase(Locale.US);
+        return query.contains("response_type=") && query.contains("client_id=")
+                || query.contains("code_challenge=");
+    }
+
+    private static boolean shouldOpenInBrowser(Uri uri) {
+        if (uri == null) return false;
+        String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.US);
+        if (!scheme.equals("http") && !scheme.equals("https")) return false;
+        String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.US);
+        if (hostIs(host, "muse.ai")) return false;
+        return !isAuthUrl(uri);
+    }
+
+    private boolean openExternalUrl(String url) {
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            intent.addCategory(Intent.CATEGORY_BROWSABLE);
+            startActivity(intent);
+            Toast.makeText(this, "Membuka tautan di browser", Toast.LENGTH_SHORT).show();
+            return true;
+        } catch (Exception error) {
+            Toast.makeText(this, "Browser tidak ditemukan, tautan dibuka di Muse Manager",
+                    Toast.LENGTH_LONG).show();
+            return false;
+        }
+    }
+
+    private boolean handleHttpNavigation(WebView view,
+                                         android.webkit.WebResourceRequest request,
+                                         boolean popup) {
+        if (android.os.Build.VERSION.SDK_INT >= 21 && !request.isForMainFrame()) return false;
+        Uri uri = request.getUrl();
+        boolean firstPopupNavigation = popup && popupAwaitingFirstNavigation;
+        if (popup) popupAwaitingFirstNavigation = false;
+        boolean userGesture = android.os.Build.VERSION.SDK_INT < 21 || request.hasGesture();
+        if (shouldOpenInBrowser(uri) && (userGesture || firstPopupNavigation)) {
+            if (openExternalUrl(uri.toString())) {
+                if (popup) closePopup();
+                return true;
+            }
+            // Browser tidak ada: jangan telan klik, muat di WebView ini.
+            return false;
+        }
+        if (popup && popupTitle != null && uri.getHost() != null) {
+            popupTitle.setText(uri.getHost());
+        }
+        return false;
+    }
+
+    private void showPopup(WebView popup) {
+        closePopup();
+        popupWebView = popup;
+        popupAwaitingFirstNavigation = true;
+        popupOverlay = new LinearLayout(this);
+        popupOverlay.setOrientation(LinearLayout.VERTICAL);
+        popupOverlay.setBackgroundColor(Color.rgb(22, 22, 22));
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(14), dp(6), dp(8), dp(6));
+        popupTitle = new TextView(this);
+        popupTitle.setText("Tautan profil");
+        popupTitle.setTextColor(Color.WHITE);
+        popupTitle.setTextSize(14);
+        popupTitle.setTypeface(null, android.graphics.Typeface.BOLD);
+        popupTitle.setSingleLine(true);
+        header.addView(popupTitle, new LinearLayout.LayoutParams(0, dp(44), 1));
+        Button close = new Button(this);
+        close.setAllCaps(false);
+        close.setText("Tutup");
+        close.setTextSize(13);
+        close.setTextColor(Color.WHITE);
+        GradientDrawable closeBg = new GradientDrawable();
+        closeBg.setColor(Color.rgb(38, 128, 82));
+        closeBg.setCornerRadius(dp(12));
+        close.setBackground(closeBg);
+        close.setOnClickListener(v -> closePopup());
+        header.addView(close, new LinearLayout.LayoutParams(-2, dp(44)));
+        popupOverlay.addView(header, new LinearLayout.LayoutParams(-1, dp(56)));
+        popupOverlay.addView(popup, new LinearLayout.LayoutParams(-1, 0, 1));
+        contentFrame.addView(popupOverlay, new FrameLayout.LayoutParams(-1, -1));
+        bringBridgeChromeToFront();
+    }
+
+    private void closePopup() {
+        WebView popup = popupWebView;
+        LinearLayout overlay = popupOverlay;
+        popupWebView = null;
+        popupOverlay = null;
+        popupTitle = null;
+        popupAwaitingFirstNavigation = false;
+        if (overlay != null && overlay.getParent() instanceof ViewGroup) {
+            ((ViewGroup) overlay.getParent()).removeView(overlay);
+        }
+        if (popup != null) {
+            try {
+                if (popup.getParent() instanceof ViewGroup) {
+                    ((ViewGroup) popup.getParent()).removeView(popup);
+                }
+                popup.stopLoading();
+                popup.destroy();
+            } catch (Exception ignored) { }
+            flushProfileCookies();
+        }
     }
 
     private WebView createProfileWebView(int profileId) {
@@ -641,7 +779,9 @@ public class MuseWebActivity extends Activity {
                             + ",'muse-download')", null);
                     return true;
                 }
-                if (url.startsWith("http://") || url.startsWith("https://")) return false;
+                if (url.startsWith("http://") || url.startsWith("https://")) {
+                    return handleHttpNavigation(view, request, false);
+                }
                 try {
                     Intent intent;
                     if (url.startsWith("intent://")) {
@@ -652,7 +792,10 @@ public class MuseWebActivity extends Activity {
                         }
                         String fallback = intent.getStringExtra("browser_fallback_url");
                         if (fallback != null && (fallback.startsWith("https://") || fallback.startsWith("http://"))) {
-                            view.loadUrl(fallback);
+                            if (!shouldOpenInBrowser(Uri.parse(fallback))
+                                    || !openExternalUrl(fallback)) {
+                                view.loadUrl(fallback);
+                            }
                             return true;
                         }
                     } else {
@@ -737,6 +880,8 @@ public class MuseWebActivity extends Activity {
                     popup.getSettings().setJavaScriptEnabled(true);
                     popup.getSettings().setDomStorageEnabled(true);
                     popup.getSettings().setDatabaseEnabled(true);
+                    popup.getSettings().setJavaScriptCanOpenWindowsAutomatically(true);
+                    popup.getSettings().setSupportMultipleWindows(true);
                     try {
                         CookieManager pcm = profileCookieManager(popup);
                         if (pcm == null) pcm = CookieManager.getInstance();
@@ -758,8 +903,17 @@ public class MuseWebActivity extends Activity {
                         }
                     });
                     popup.setWebViewClient(new WebViewClient() {
+                        @Override public void onPageStarted(WebView v, String url,
+                                                            android.graphics.Bitmap favicon) {
+                            injectDownloadHook(v);
+                            Uri uri = Uri.parse(url);
+                            if (popupTitle != null && uri.getHost() != null) {
+                                popupTitle.setText(uri.getHost());
+                            }
+                        }
                         @Override public void onPageFinished(WebView v, String url) {
                             injectDownloadHook(v);
+                            flushProfileCookies();
                         }
                         @Override public boolean shouldOverrideUrlLoading(WebView v,
                                 android.webkit.WebResourceRequest request) {
@@ -770,20 +924,48 @@ public class MuseWebActivity extends Activity {
                                         + ",'muse-download')", null);
                                 return true;
                             }
-                            return false;
+                            if (url.startsWith("http://") || url.startsWith("https://")) {
+                                return handleHttpNavigation(v, request, true);
+                            }
+                            try {
+                                Intent intent = url.startsWith("intent://")
+                                        ? Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
+                                        : new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                                startActivity(intent);
+                            } catch (Exception ignored) { }
+                            return true;
                         }
                     });
+                    popup.setWebChromeClient(new WebChromeClient() {
+                        @Override public void onCloseWindow(WebView window) {
+                            if (window == popupWebView) closePopup();
+                        }
+                        @Override public boolean onShowFileChooser(
+                                WebView view, ValueCallback<Uri[]> callback,
+                                FileChooserParams params) {
+                            if (pendingFileChooser != null) {
+                                pendingFileChooser.onReceiveValue(null);
+                            }
+                            pendingFileChooser = callback;
+                            showMuseAttachmentMenu(params);
+                            return true;
+                        }
+                    });
+                    showPopup(popup);
                     WebView.WebViewTransport transport = (WebView.WebViewTransport) resultMsg.obj;
                     transport.setWebView(popup);
                     resultMsg.sendToTarget();
                     MuseDownloadKeeper.init(MuseWebActivity.this);
-                    MuseDownloadKeeper.stage("jendela popup dibuka halaman (target unduhan ditangkap)");
+                    MuseDownloadKeeper.stage("jendela popup terlihat dibuka halaman");
                     return true;
                 } catch (Exception error) {
                     MuseDownloadKeeper.init(MuseWebActivity.this);
                     MuseDownloadKeeper.stage("popup gagal: " + error);
                     return false;
                 }
+            }
+            @Override public void onCloseWindow(WebView window) {
+                if (window == popupWebView) closePopup();
             }
             @Override
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
@@ -1486,6 +1668,11 @@ public class MuseWebActivity extends Activity {
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
+        if (popupWebView != null) {
+            if (popupWebView.canGoBack()) popupWebView.goBack();
+            else closePopup();
+            return;
+        }
         WebView active = profileViews.get(profileIds.get(currentIndex));
         if (active != null && active.canGoBack()) active.goBack();
         else super.onBackPressed();
@@ -1499,6 +1686,7 @@ public class MuseWebActivity extends Activity {
             pendingFileChooser.onReceiveValue(null);
             pendingFileChooser = null;
         }
+        closePopup();
         if (connectivityManager != null && networkCallback != null) {
             try { connectivityManager.unregisterNetworkCallback(networkCallback); } catch (Exception ignored) { }
         }
