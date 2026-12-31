@@ -10,29 +10,37 @@ import java.lang.reflect.Method;
 import org.json.JSONObject;
 
 /**
- * Input khusus display kedua. Setiap operasi wajib menyebut displayId eksplisit,
- * divalidasi bukan display utama (0) dan sama dengan secondary display aktif.
- * Injeksi dicoba lewat InputManager; tanpa izin sistem/Shizuku UserService hasil
- * jujurnya "unsupported" — TIDAK PERNAH dialihkan ke layar utama.
+ * Input khusus layar agent pemanggil. Setiap operasi wajib displayId
+ * eksplisit yang sama dengan layar agent itu sendiri (expectedDisplayId
+ * dari sesi alokasi): display layar utama (0) dan layar agent lain
+ * ditolak fail-closed. Tanpa izin sistem/Shizuku hasil jujurnya
+ * "unsupported" — TIDAK PERNAH dialihkan ke layar utama/lain.
  */
 public final class SecondaryInputController {
     private final Context context;
-    private final SecondaryDisplayManager displays;
+    private final BridgeDisplayPool displays;
     private final BridgeAuditLogger audit;
     private volatile String lastResult = "belum diuji";
 
-    public SecondaryInputController(Context context, SecondaryDisplayManager displays, BridgeAuditLogger audit) {
+    public SecondaryInputController(Context context, BridgeDisplayPool displays, BridgeAuditLogger audit) {
         this.context = context.getApplicationContext();
         this.displays = displays;
         this.audit = audit;
     }
 
+    /** Input panel/preview: target harus layar pool yang aktif. */
     public JSONObject input(JSONObject body) {
+        int target = body == null ? -1 : body.optInt("displayId", -1);
+        return input(body, target);
+    }
+
+    /** Input agent: target wajib sama dengan layar agent itu sendiri. */
+    public JSONObject input(JSONObject body, int expectedDisplayId) {
         JSONObject out = new JSONObject();
         try {
             if (body == null) throw new IllegalArgumentException("body kosong");
-            int target = body.optInt("displayId", -1);
-            validateTarget(target);
+            int target = body.optInt("displayId", expectedDisplayId);
+            validateTarget(target, expectedDisplayId);
             String type = body.optString("type", "");
             long now = SystemClock.uptimeMillis();
             boolean injected;
@@ -40,16 +48,48 @@ public final class SecondaryInputController {
                 case "tap": {
                     float x = clamp(body.optDouble("x", -1), SecondaryDisplayManager.WIDTH);
                     float y = clamp(body.optDouble("y", -1), SecondaryDisplayManager.HEIGHT);
-                    injected = injectMotion(target, MotionEvent.ACTION_DOWN, x, y, now)
-                            && injectMotion(target, MotionEvent.ACTION_UP, x, y, now + 60);
+                    // Jalur akurat: gesture aksesibilitas display kedua,
+                    // fallback injeksi Shizuku bila belum aktif/gagal.
+                    injected = BridgeAccessibilityService.gestureTapSwipe(
+                            context, target, x, y, x, y, 80);
+                    if (!injected) {
+                        injected = injectMotion(target, MotionEvent.ACTION_DOWN, x, y, now)
+                                && injectMotion(target, MotionEvent.ACTION_UP, x, y, now + 60);
+                    }
+                    break;
+                }
+                case "doubleTap": {
+                    float x = clamp(body.optDouble("x", -1), SecondaryDisplayManager.WIDTH);
+                    float y = clamp(body.optDouble("y", -1), SecondaryDisplayManager.HEIGHT);
+                    // Satu gesture atomik (stroke 0ms + 130ms) agar emulator
+                    // Windows/desktop mengenali klik ganda; dua tap HTTP
+                    // terpisah jaraknya terlalu jauh, hanya memilih ikon.
+                    injected = BridgeAccessibilityService.gestureDoubleTap(
+                            context, target, x, y);
+                    if (!injected) {
+                        injected = injectMotion(target, MotionEvent.ACTION_DOWN, x, y, now);
+                        Thread.sleep(50);
+                        injected = injectMotion(target, MotionEvent.ACTION_UP, x, y,
+                                SystemClock.uptimeMillis()) && injected;
+                        Thread.sleep(80);
+                        injected = injectMotion(target, MotionEvent.ACTION_DOWN, x, y,
+                                SystemClock.uptimeMillis()) && injected;
+                        Thread.sleep(50);
+                        injected = injectMotion(target, MotionEvent.ACTION_UP, x, y,
+                                SystemClock.uptimeMillis()) && injected;
+                    }
                     break;
                 }
                 case "longPress": {
                     float x = clamp(body.optDouble("x", -1), SecondaryDisplayManager.WIDTH);
                     float y = clamp(body.optDouble("y", -1), SecondaryDisplayManager.HEIGHT);
-                    injected = injectMotion(target, MotionEvent.ACTION_DOWN, x, y, now);
-                    Thread.sleep(550);
-                    injected = injectMotion(target, MotionEvent.ACTION_UP, x, y, SystemClock.uptimeMillis()) && injected;
+                    injected = BridgeAccessibilityService.gestureTapSwipe(
+                            context, target, x, y, x, y, 600);
+                    if (!injected) {
+                        injected = injectMotion(target, MotionEvent.ACTION_DOWN, x, y, now);
+                        Thread.sleep(550);
+                        injected = injectMotion(target, MotionEvent.ACTION_UP, x, y, SystemClock.uptimeMillis()) && injected;
+                    }
                     break;
                 }
                 case "swipe":
@@ -58,6 +98,9 @@ public final class SecondaryInputController {
                     float y1 = clamp(body.optDouble("y1", -1), SecondaryDisplayManager.HEIGHT);
                     float x2 = clamp(body.optDouble("x2", -1), SecondaryDisplayManager.WIDTH);
                     float y2 = clamp(body.optDouble("y2", -1), SecondaryDisplayManager.HEIGHT);
+                    injected = BridgeAccessibilityService.gestureTapSwipe(
+                            context, target, x1, y1, x2, y2, 300);
+                    if (injected) break;
                     int steps = Math.max(2, Math.min(30, body.optInt("steps", 12)));
                     injected = injectMotion(target, MotionEvent.ACTION_DOWN, x1, y1, now);
                     for (int i = 1; i <= steps && injected; i++) {
@@ -107,11 +150,14 @@ public final class SecondaryInputController {
         return out;
     }
 
-    private void validateTarget(int target) {
+    private void validateTarget(int target, int expectedDisplayId) {
         if (target == 0) throw new IllegalArgumentException("displayId 0 adalah layar utama; ditolak");
-        if (!displays.isActive()) throw new IllegalStateException("secondary display tidak aktif");
-        if (target != displays.displayId()) {
-            throw new IllegalArgumentException("displayId tidak sama dengan secondary display aktif " + displays.displayId());
+        if (expectedDisplayId <= 0 || target != expectedDisplayId) {
+            throw new IllegalArgumentException(
+                    "displayId bukan layar agent ini; ditolak (layar agent lain tidak disentuh)");
+        }
+        if (!displays.isPoolDisplay(target)) {
+            throw new IllegalStateException("layar agent ini tidak aktif");
         }
     }
 
@@ -122,6 +168,7 @@ public final class SecondaryInputController {
 
     private boolean isAllowedKey(int keyCode) {
         return keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_HOME
+                || keyCode == KeyEvent.KEYCODE_APP_SWITCH
                 || keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_DEL
                 || keyCode == KeyEvent.KEYCODE_TAB || keyCode == KeyEvent.KEYCODE_ESCAPE
                 || keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN

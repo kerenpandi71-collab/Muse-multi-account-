@@ -37,7 +37,9 @@ public final class BridgeAuditLogger {
         if (value == null) return "";
         String out = value.replaceAll("(?i)(bearer\\s+)[A-Za-z0-9._~+/=-]+", "$1[redacted]");
         out = out.replaceAll("(?i)(token|pairing[_ ]?code|password|secret)[\"' ]*[:=][\"' ]*[^\\s,}\"]+", "$1=[redacted]");
-        if (out.length() > 300) out = out.substring(0, 300);
+        // Potongan base64/data mentah panjang tidak masuk log panel.
+        out = out.replaceAll("[A-Za-z0-9+/=_-]{40,}", "[data]");
+        if (out.length() > 200) out = out.substring(0, 200);
         return out.replace('\n', ' ');
     }
 }

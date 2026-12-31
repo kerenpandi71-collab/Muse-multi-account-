@@ -118,3 +118,48 @@ Implemented in native Android code under `native/android/com/kerenpandi/musemana
 - Belum terbukti di perangkat sampai uji di Redmi 12C: pop-up izin Shizuku,
   layar kedua aktif, input hanya display kedua, panel disembunyikan bridge
   tetap jalan, STOP membersihkan display.
+
+## Update: tanpa aplikasi tambahan (tanpa Agent-VScreen)
+
+- Ruang Kerja Muse Manager sendiri adalah jalur kerja Muse: tidak perlu
+  Agent-VScreen atau aplikasi kontrol lain yang berat, dan tidak perlu
+  SSH/root Termux untuk memakainya.
+- Cara pakai: install APK menimpa, buka Bridge, tap **Mulai Kerja**, izinkan
+  Shizuku sekali, lalu **Sembunyikan** panel. Kode pairing sekali pakai
+  tampil besar di panel selama 5 menit; kirim kode itu ke Muse sekali saja,
+  Muse menukarnya jadi token lewat `POST /v1/pair` (pinning fingerprint),
+  token disimpan privat di sisi Muse, tidak di repo.
+- Sesudah pairing, Muse memanggil langsung lewat Tailscale:
+  `GET /v1/status`, `POST /v1/display/start`, `POST /v1/launch`,
+  `POST /v1/input` (displayId eksplisit layar kedua), `POST /v1/stop`.
+- Token klien jarak jauh tidak ditimpa token lokal saat bridge restart.
+
+## Update v3.5: empat layar, satu per agent
+
+- Maks **4 layar kedua aktif bersamaan** (720x1280, trusted, IME hide),
+  satu layar per agent berdasarkan identitas ed25519 persisten. Layar
+  dibuat malas saat agent pertama butuh (lock/launch/input/tree/look/
+  ui/windows/batch/display-start), bukan saat Mulai Kerja.
+- Agent kelima **antre FIFO**: `POST /v1/lock` membalas
+  `locked=false, position=N` (ulangi sebagai heartbeat), perintah layar
+  lain ditolak 409 yang jelas. Layar agent lain tidak pernah direbut;
+  begitu slot bebas, antrean terdepan dipromosikan.
+- Semua perintah layar memakai layar agent pemanggil saja dan
+  diserialkan per layar, jadi agent berbeda jalan paralel. Baca teks,
+  tree, windows, look, dan input fail-closed ke layar sendiri;
+  displayId layar utama/agent lain ditolak.
+- `GET /v1/status` melaporkan `displays[]` (slot, agent pemilik,
+  aplikasi, aktif/kosong), `mySlot`, `myDisplayId`, dan antrean.
+  `secondaryDisplay` tetap ada untuk klien lama, isinya layar pemanggil.
+- Layar dilepas saat agent idle >10 menit, `unlock`, `display/stop`,
+  STOP per layar di panel/preview, atau identitas dicabut. STOP satu
+  layar tidak mematikan layar lain/bridge; STOP bridge melepas semua.
+  Task di layar yang dilepas ditutup dulu supaya tidak pindah ke
+  layar utama.
+- Panel tab Agent menampilkan empat layar (nomor, pemilik, aplikasi,
+  aktif/kosong) dengan tombol **Lihat melayang** dan **STOP layar** per
+  layar. Preview melayang per layar bisa dibuka bersamaan maks 4 kotak
+  berlabel "Layar N · Agent", bertumpuk rapi di pojok, bisa digeser/
+  resize per kotak, sentuhan tiap kotak hanya ke layarnya.
+- MCP tetap jalan lewat jalur yang sama; tool lock/unlock/display_stop
+  sekarang berarti layar agent pemanggil sendiri.

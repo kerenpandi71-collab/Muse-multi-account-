@@ -1,0 +1,6 @@
+[
+	{
+		"pkg": "muse-shizuku-plugin",
+		"classpath": "com.kerenpandi.musemanager.shizuku.MuseShizukuPlugin"
+	}
+]

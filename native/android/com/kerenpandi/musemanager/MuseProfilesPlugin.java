@@ -16,7 +16,8 @@ public class MuseProfilesPlugin extends Plugin {
         String label = call.getString("profileLabel");
         JSONArray profiles = new JSONArray();
         try {
-            JSONArray supplied = call.getArray("profiles");
+            // Capacitor bundel: getArray mengembalikan JSArray (subclass JSONArray), bukan JSONArray.
+            com.getcapacitor.JSArray supplied = call.getArray("profiles");
             if (supplied != null) {
                 for (int i = 0; i < supplied.length() && i < 100; i++) {
                     JSONObject item = supplied.optJSONObject(i);
