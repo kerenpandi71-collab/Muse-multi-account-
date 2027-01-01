@@ -593,6 +593,10 @@ public final class BridgeCommandRouter {
                                         + "terikat; tap Mulai Kerja dulu"));
                     }
                     JSONObject result = new JSONObject(out);
+                    if (result.optBoolean("ok")) {
+                        bridge.displays().clearLaunchedPackage(
+                                session.displayId(), pkg);
+                    }
                     audit.log(tag + "force-stop " + pkg + " ok="
                             + result.optBoolean("ok"));
                     return new Response(result.optBoolean("ok") ? 200 : 400,
