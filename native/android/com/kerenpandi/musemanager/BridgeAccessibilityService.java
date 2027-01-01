@@ -396,12 +396,12 @@ public final class BridgeAccessibilityService extends AccessibilityService {
         long elapsedMs;
     }
 
-    /** Tunggu tree stabil (signature sama dua sampel) maks ~2 detik. */
+    /** Tunggu tree stabil (signature sama dua sampel); beri waktu hingga ~5 detik untuk jendela yang baru diluncurkan. */
     private static Settled settleRoots(int displayId) {
         Settled out = new Settled();
         long start = System.currentTimeMillis();
         String prev = null;
-        for (int i = 0; i < 8; i++) {
+        for (int i = 0; i < 20; i++) {
             out.roots = instance.secondaryRoots(displayId);
             out.signature = out.roots.isEmpty() ? "" : rootsSignature(out.roots);
             if (prev != null && prev.equals(out.signature)) {
@@ -493,6 +493,13 @@ public final class BridgeAccessibilityService extends AccessibilityService {
                                 + "aksesibilitas; tidak membaca layar lain");
             }
             AccessibilityNodeInfo root = roots.get(0);
+            try {
+                CharSequence observed = root.getPackageName();
+                if (observed != null) {
+                    AndroidControlBridge.get(ctx).displays()
+                            .markLaunchVerified(displayId, observed.toString());
+                }
+            } catch (Exception ignored) {}
             JSONArray nodes = new JSONArray();
             JSONArray windows = new JSONArray();
             int gen = beginSnapshot(displayId);
