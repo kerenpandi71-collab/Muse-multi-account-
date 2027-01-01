@@ -403,6 +403,16 @@ public final class BridgeDisplayPool {
         return m == null ? "" : m.launchedPackage();
     }
 
+    public void markLaunchVerified(int displayId, String packageName) {
+        SecondaryDisplayManager m = managerForDisplayId(displayId);
+        if (m != null) m.markLaunchVerified(packageName);
+    }
+
+    public void clearLaunchedPackage(int displayId, String packageName) {
+        SecondaryDisplayManager m = managerForDisplayId(displayId);
+        if (m != null) m.clearLaunchedPackage(packageName);
+    }
+
     public JSONObject daemonStatus() {
         return managerForSlot(1).daemonStatus();
     }
