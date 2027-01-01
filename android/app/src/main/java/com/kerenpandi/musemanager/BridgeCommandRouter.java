@@ -97,12 +97,22 @@ public final class BridgeCommandRouter {
                 return new Response(200, new JSONObject().put("ok", true)
                         .put("token", token).put("agent", agentName));
             }
-            BridgeAuthentication.Identity identity =
-                    auth.verifyAgentIdentity(bearer);
-            if (identity == null) {
-                audit.log("request tanpa token valid ditolak " + method + " " + path);
-                Response denied = new Response(401, error("token tidak valid"));
-                if ("/mcp-chatgpt".equals(path)) {
+            BridgeAuthentication.VerifyResult verified =
+                    auth.verifyAgentIdentityDetailed(bearer);
+            BridgeAuthentication.Identity identity = verified.identity;
+            if (identity == null || verified.rateLimited()) {
+                audit.log("request ditolak alasan=" + verified.failureReason
+                        + " " + method + " " + path);
+                boolean limited = verified.rateLimited();
+                Response denied = new Response(limited ? 429 : 401,
+                        new JSONObject().put("ok", false)
+                                .put("error", limited
+                                        ? "rate limit, coba lagi sebentar"
+                                        : "token tidak valid")
+                                .put("reason", verified.failureReason));
+                if (limited) {
+                    denied.headers.put("Retry-After", "60");
+                } else if ("/mcp-chatgpt".equals(path)) {
                     denied.headers.put("WWW-Authenticate",
                             "Bearer resource_metadata=\""
                             + issuer(meta)
@@ -548,17 +558,23 @@ public final class BridgeCommandRouter {
         }
         if (tokens == null) {
             audit.log("OAuth token ditolak grant=" + grant);
-            return new Response(400, new JSONObject()
+            Response denied = new Response(400, new JSONObject()
                     .put("error", "invalid_grant"));
+            denied.headers.put("Cache-Control", "no-store");
+            denied.headers.put("Pragma", "no-cache");
+            return denied;
         }
         audit.log("OAuth token ChatGPT diterbitkan grant=" + grant);
-        return new Response(200, new JSONObject()
+        Response ok = new Response(200, new JSONObject()
                 .put("access_token", tokens.accessToken)
                 .put("token_type", "Bearer")
                 .put("expires_in",
                         BridgeAuthentication.OAUTH_ACCESS_TTL_MS / 1000)
                 .put("refresh_token", tokens.refreshToken)
                 .put("scope", "muse.control offline_access"));
+        ok.headers.put("Cache-Control", "no-store");
+        ok.headers.put("Pragma", "no-cache");
+        return ok;
     }
 
     private JSONObject error(String message) {

@@ -565,14 +565,22 @@ public final class AndroidControlBridge {
             if ("POST".equals(method) && "/v1/update".equals(path)) {
                 // Upload APK update mentah, wajib token agent penuh;
                 // token ChatGPT (tools terbatas) tidak boleh update.
+                BridgeAuthentication.VerifyResult updateVerified =
+                        auth.verifyAgentIdentityDetailed(bearer);
                 BridgeAuthentication.Identity updateIdentity =
-                        auth.verifyAgentIdentity(bearer);
+                        updateVerified.identity;
                 String updateAgent = updateIdentity == null
+                        || updateVerified.rateLimited()
                         || updateIdentity.isChatGpt()
                         ? null : updateIdentity.name;
                 if (updateAgent == null) {
-                    audit.log("upload update tanpa token valid ditolak");
-                    response = new BridgeCommandRouter.Response(401, errorJson("token tidak valid"));
+                    audit.log("upload update ditolak alasan="
+                            + updateVerified.failureReason);
+                    response = new BridgeCommandRouter.Response(
+                            updateVerified.rateLimited() ? 429 : 401,
+                            errorJson(updateVerified.rateLimited()
+                                    ? "rate limit, coba lagi sebentar"
+                                    : "token tidak valid"));
                 } else {
                     client.setSoTimeout(180_000);
                     audit.log("[" + updateAgent + "] upload update diterima");
@@ -664,6 +672,7 @@ public final class AndroidControlBridge {
             case 403: return "Forbidden";
             case 404: return "Not Found";
             case 409: return "Conflict";
+            case 429: return "Too Many Requests";
             default: return "Status";
         }
     }

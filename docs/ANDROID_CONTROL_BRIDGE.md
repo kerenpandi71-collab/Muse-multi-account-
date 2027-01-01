@@ -1,5 +1,21 @@
 # Android Control Bridge — Security and Integration Plan
 
+## Update v7.8: reconnect ChatGPT sembuh (multi-token)
+
+ChatGPT mengirim request paralel; token OAuth satu slot lama membuat
+refresh satu request membunuh access token request lain sehingga
+ChatGPT membaca 401 sebagai koneksi kedaluwarsa dan minta reconnect
+berulang. v7.8 menyimpan set multi-token ChatGPT (maks 16 access
+token 24 jam + 16 refresh token 30 hari, hash terenkripsi Keystore):
+refresh/authorize tidak lagi membunuh token sesi paralel, retry
+exchange authorization code dengan PKCE yang sama mengembalikan
+pasangan token yang sama selama 5 menit, rate limit 600/menit
+membalas 429 (bukan 401), respons /oauth/token no-store, dan audit
+log mencatat alasan penolakan tanpa token. Pencabutan agent di panel
+tetap membunuh semua tokennya. Token satu slot lama tetap diterima
+dan dimigrasikan otomatis, jadi plugin ChatGPT tidak perlu pairing
+ulang atau ganti URL.
+
 ## Update v7.7: virtual display dihapus, Termux asli buat ChatGPT
 
 Atas permintaan pengguna semua virtual display Muse Manager dihapus:

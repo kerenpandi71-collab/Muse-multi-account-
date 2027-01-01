@@ -409,35 +409,116 @@ public final class BridgeAuthentication {
         public boolean isChatGpt() { return "chatgpt".equals(kind); }
     }
 
+    /** Hasil verifikasi + alasan penolakan (tanpa token) buat audit/429. */
+    public static final class VerifyResult {
+        public final Identity identity;
+        public final String failureReason;
+        VerifyResult(Identity identity, String failureReason) {
+            this.identity = identity; this.failureReason = failureReason;
+        }
+        public boolean rateLimited() {
+            return "rate_limit".equals(failureReason);
+        }
+    }
+
     /** Identitas pemilik token, atau null. Rate limit per agent. */
     public synchronized Identity verifyAgentIdentity(String bearerToken) {
-        if (bearerToken == null || bearerToken.isEmpty()) return null;
+        VerifyResult result = verifyAgentIdentityDetailed(bearerToken);
+        return result.rateLimited() ? null : result.identity;
+    }
+
+    /**
+     * Verifikasi token dengan alasan spesifik. ChatGPT memakai set
+     * multi-token (maks 16 access token hidup bersamaan) supaya sesi
+     * paralel/connector lain tidak saling membunuh token saat refresh
+     * — akar lingkaran reconnect v7.7. Token lama satu slot tetap
+     * diterima dan dimigrasikan ke set saat pertama dipakai.
+     */
+    public synchronized VerifyResult verifyAgentIdentityDetailed(
+            String bearerToken) {
+        if (bearerToken == null || bearerToken.trim().isEmpty()) {
+            return new VerifyResult(null, "token_kosong");
+        }
         try {
             String suppliedHash = sha256(bearerToken.trim());
+            long now = System.currentTimeMillis();
+            boolean expiredMatch = false;
             for (int id : agentIds()) {
-                String stored = prefs.getString("agent_" + id + "_hash_enc", null);
-                if (stored == null) continue;
-                String expectedHash = decrypt(stored);
-                if (MessageDigest.isEqual(
-                        expectedHash.getBytes(StandardCharsets.UTF_8),
-                        suppliedHash.getBytes(StandardCharsets.UTF_8))) {
-                    String kind = prefs.getString(
-                            "agent_" + id + "_kind", "agent");
-                    if ("chatgpt".equals(kind)) {
-                        long exp = prefs.getLong(
-                                "agent_" + id + "_oauth_access_exp", 0);
-                        if (exp > 0 && System.currentTimeMillis() > exp) {
-                            return null;
+                String kind = prefs.getString(
+                        "agent_" + id + "_kind", "agent");
+                boolean matched = false;
+                String seedHash = null;
+                long seedExp = 0;
+                if ("chatgpt".equals(kind)) {
+                    JSONArray set = loadTokenSet(id, "oauth_access_set_enc");
+                    for (int i = 0; i < set.length(); i++) {
+                        JSONObject entry = set.optJSONObject(i);
+                        if (entry == null) continue;
+                        if (hashEquals(entry.optString("h", ""),
+                                suppliedHash)) {
+                            if (entry.optLong("exp", 0) > now) {
+                                matched = true;
+                            } else {
+                                expiredMatch = true;
+                            }
+                            break;
                         }
                     }
-                    if (!rateLimitOk(id)) return null;
-                    touchLastSeen(id);
-                    return new Identity(id, prefs.getString(
-                            "agent_" + id + "_name", "Agent " + id), kind);
+                    if (!matched && set.length() == 0) {
+                        // Migrasi token satu slot versi lama.
+                        String stored = prefs.getString(
+                                "agent_" + id + "_hash_enc", null);
+                        if (stored != null && hashEquals(decrypt(stored),
+                                suppliedHash)) {
+                            long exp = prefs.getLong("agent_" + id
+                                    + "_oauth_access_exp", 0);
+                            if (exp == 0 || exp > now) {
+                                matched = true;
+                                seedHash = suppliedHash;
+                                seedExp = exp == 0
+                                        ? now + OAUTH_ACCESS_TTL_MS : exp;
+                            } else {
+                                expiredMatch = true;
+                            }
+                        }
+                    }
+                } else {
+                    String stored = prefs.getString(
+                            "agent_" + id + "_hash_enc", null);
+                    if (stored != null && hashEquals(decrypt(stored),
+                            suppliedHash)) {
+                        matched = true;
+                    }
                 }
+                if (!matched) continue;
+                Identity identity = new Identity(id, prefs.getString(
+                        "agent_" + id + "_name", "Agent " + id), kind);
+                if (!rateLimitOk(id)) {
+                    return new VerifyResult(identity, "rate_limit");
+                }
+                if (seedHash != null) {
+                    try {
+                        JSONArray seeded = addToken(new JSONArray(),
+                                seedHash, seedExp, now);
+                        prefs.edit().putString("agent_" + id
+                                + "_oauth_access_set_enc",
+                                encrypt(seeded.toString())).commit();
+                    } catch (Exception ignored) {}
+                }
+                touchLastSeen(id);
+                return new VerifyResult(identity, "");
             }
-        } catch (Exception ignored) {}
-        return null;
+            return new VerifyResult(null, expiredMatch
+                    ? "token_kedaluwarsa" : "token_tidak_dikenal");
+        } catch (Exception e) {
+            return new VerifyResult(null, "error_internal");
+        }
+    }
+
+    private static boolean hashEquals(String expected, String supplied) {
+        return expected != null && MessageDigest.isEqual(
+                expected.getBytes(StandardCharsets.UTF_8),
+                supplied.getBytes(StandardCharsets.UTF_8));
     }
 
     private void touchLastSeen(int id) {
@@ -489,6 +570,11 @@ public final class BridgeAuthentication {
                 .remove("agent_" + id + "_name")
                 .remove("agent_" + id + "_paired_at")
                 .remove("agent_" + id + "_last_seen")
+                .remove("agent_" + id + "_kind")
+                .remove("agent_" + id + "_oauth_refresh_enc")
+                .remove("agent_" + id + "_oauth_access_exp")
+                .remove("agent_" + id + "_oauth_access_set_enc")
+                .remove("agent_" + id + "_oauth_refresh_set_enc")
                 .commit();
         rateWindows.remove(id);
         lastSeenWritten.remove(id);
@@ -507,7 +593,9 @@ public final class BridgeAuthentication {
                     .remove("agent_" + id + "_last_seen")
                     .remove("agent_" + id + "_kind")
                     .remove("agent_" + id + "_oauth_refresh_enc")
-                    .remove("agent_" + id + "_oauth_access_exp");
+                    .remove("agent_" + id + "_oauth_access_exp")
+                    .remove("agent_" + id + "_oauth_access_set_enc")
+                    .remove("agent_" + id + "_oauth_refresh_set_enc");
         }
         editor.remove("token_hash_enc").remove("token_enc").remove("paired_at").commit();
         rateWindows.clear();
@@ -521,7 +609,10 @@ public final class BridgeAuthentication {
     // /oauth/authorize. Token ChatGPT persisten sebagai agent kind
     // "chatgpt" terpisah, bisa dicabut dari panel seperti agent lain,
     // dan hanya boleh endpoint /mcp-chatgpt dengan tools terbatas.
-    public static final long OAUTH_ACCESS_TTL_MS = 3600_000L;
+    public static final long OAUTH_ACCESS_TTL_MS = 24 * 3600_000L;
+    public static final long OAUTH_REFRESH_TTL_MS =
+            30L * 24 * 3600_000L;
+    private static final int OAUTH_MAX_TOKENS = 16;
     private final Map<String, Object[]> oauthCodes = new HashMap<>();
     private final Map<String, java.util.List<String>> oauthClients =
             new HashMap<>();
@@ -614,7 +705,7 @@ public final class BridgeAuthentication {
         try {
             oauthCodes.put(sha256(code), new Object[]{clientId, redirectUri,
                     codeChallenge, scope == null ? "" : scope,
-                    System.currentTimeMillis() + 300_000L});
+                    System.currentTimeMillis() + 300_000L, null, null});
         } catch (Exception e) {
             return null;
         }
@@ -647,27 +738,96 @@ public final class BridgeAuthentication {
         return -1;
     }
 
+    /** Set hash token terenkripsi: [{h: hash, exp: epochMs}, ...]. */
+    private JSONArray loadTokenSet(int id, String suffix) {
+        try {
+            String stored = prefs.getString(
+                    "agent_" + id + "_" + suffix, null);
+            if (stored == null) return new JSONArray();
+            return new JSONArray(decrypt(stored));
+        } catch (Exception e) {
+            return new JSONArray();
+        }
+    }
+
+    /** Tambah hash ke set: buang kedaluwarsa/duplikat, maks 16 terbaru. */
+    private JSONArray addToken(JSONArray set, String hash, long exp,
+            long now) throws Exception {
+        JSONArray out = new JSONArray();
+        for (int i = 0; i < set.length(); i++) {
+            JSONObject entry = set.optJSONObject(i);
+            if (entry == null) continue;
+            if (entry.optLong("exp", 0) <= now) continue;
+            if (hashEquals(entry.optString("h", ""), hash)) continue;
+            out.put(entry);
+        }
+        out.put(new JSONObject().put("h", hash).put("exp", exp));
+        while (out.length() > OAUTH_MAX_TOKENS) out.remove(0);
+        return out;
+    }
+
+    private boolean tokenSetValid(JSONArray set, String hash, long now) {
+        for (int i = 0; i < set.length(); i++) {
+            JSONObject entry = set.optJSONObject(i);
+            if (entry != null && hashEquals(entry.optString("h", ""), hash)) {
+                return entry.optLong("exp", 0) > now;
+            }
+        }
+        return false;
+    }
+
     private synchronized OAuthTokens issueOAuthTokens() {
+        return issueOAuthTokens(null);
+    }
+
+    /**
+     * Terbitkan pasangan token baru TANPA membunuh token lama: access
+     * dan refresh masuk set multi-token (maks 16, kedaluwarsa sendiri).
+     * Slot lama satu token tetap diperbarui ke token terbaru supaya
+     * downgrade/migrasi tetap jalan. Pencabutan panel membunuh semua.
+     */
+    private synchronized OAuthTokens issueOAuthTokens(
+            String preserveRefreshHash) {
         int id = findChatGptAgentId();
         boolean isNew = id < 0;
         if (isNew) {
             id = Math.max(1, prefs.getInt("agent_next_id", 1));
             while (prefs.contains("agent_" + id + "_hash_enc")
                     || prefs.contains("agent_" + id + "_pubkey")) id++;
-            prefs.edit().putString("agent_" + id + "_kind", "chatgpt")
-                    .commit();
         }
-        String access = issueSession(id, "ChatGPT", null, isNew);
-        if (access == null) return null;
+        String access = randomToken(random, 32);
         String refresh = randomToken(random, 32);
         try {
-            prefs.edit()
+            long now = System.currentTimeMillis();
+            JSONArray accessSet = addToken(
+                    loadTokenSet(id, "oauth_access_set_enc"),
+                    sha256(access), now + OAUTH_ACCESS_TTL_MS, now);
+            JSONArray refreshSet = loadTokenSet(
+                    id, "oauth_refresh_set_enc");
+            if (preserveRefreshHash != null) {
+                refreshSet = addToken(refreshSet, preserveRefreshHash,
+                        now + OAUTH_REFRESH_TTL_MS, now);
+            }
+            refreshSet = addToken(refreshSet, sha256(refresh),
+                    now + OAUTH_REFRESH_TTL_MS, now);
+            SharedPreferences.Editor editor = prefs.edit()
                     .putString("agent_" + id + "_kind", "chatgpt")
+                    .putString("agent_" + id + "_name", "ChatGPT")
+                    .putString("agent_" + id + "_hash_enc",
+                            encrypt(sha256(access)))
                     .putString("agent_" + id + "_oauth_refresh_enc",
                             encrypt(sha256(refresh)))
                     .putLong("agent_" + id + "_oauth_access_exp",
-                            System.currentTimeMillis() + OAUTH_ACCESS_TTL_MS)
-                    .commit();
+                            now + OAUTH_ACCESS_TTL_MS)
+                    .putString("agent_" + id + "_oauth_access_set_enc",
+                            encrypt(accessSet.toString()))
+                    .putString("agent_" + id + "_oauth_refresh_set_enc",
+                            encrypt(refreshSet.toString()))
+                    .putLong("agent_" + id + "_last_seen", now)
+                    .putInt("agent_next_id", Math.max(
+                            prefs.getInt("agent_next_id", 1), id + 1));
+            if (isNew) editor.putLong("agent_" + id + "_paired_at", now);
+            if (!editor.commit()) return null;
         } catch (Exception e) {
             return null;
         }
@@ -675,18 +835,29 @@ public final class BridgeAuthentication {
         return new OAuthTokens(access, refresh);
     }
 
-    /** Tukar authorization code + PKCE verifier menjadi token ChatGPT. */
+    /**
+     * Tukar authorization code + PKCE verifier menjadi token ChatGPT.
+     * Retry exchange yang sama (client+redirect+verifier sama) selama
+     * 5 menit mengembalikan pasangan token yang sama, jadi respons
+     * token yang hilang di jaringan tidak memaksa reconnect/pairing
+     * ulang. Verifier salah tidak membakar code.
+     */
     public synchronized OAuthTokens exchangeOAuthCode(String code,
             String clientId, String redirectUri, String codeVerifier) {
         if (code == null || codeVerifier == null) return null;
         Object[] pending;
+        String codeHash;
         try {
-            pending = oauthCodes.remove(sha256(code.trim()));
+            codeHash = sha256(code.trim());
+            pending = oauthCodes.get(codeHash);
         } catch (Exception e) {
             return null;
         }
         if (pending == null) return null;
-        if (System.currentTimeMillis() > (Long) pending[4]) return null;
+        if (System.currentTimeMillis() > (Long) pending[4]) {
+            oauthCodes.remove(codeHash);
+            return null;
+        }
         if (!String.valueOf(pending[0]).equals(clientId)) return null;
         if (!String.valueOf(pending[1]).equals(redirectUri)) return null;
         try {
@@ -703,32 +874,55 @@ public final class BridgeAuthentication {
         } catch (Exception e) {
             return null;
         }
-        return issueOAuthTokens();
+        if (pending.length > 6 && pending[5] != null
+                && pending[6] != null) {
+            return new OAuthTokens((String) pending[5],
+                    (String) pending[6]);
+        }
+        OAuthTokens tokens = issueOAuthTokens();
+        if (tokens != null) {
+            Object[] done = new Object[7];
+            System.arraycopy(pending, 0, done, 0,
+                    Math.min(pending.length, 5));
+            done[5] = tokens.accessToken;
+            done[6] = tokens.refreshToken;
+            oauthCodes.put(codeHash, done);
+        }
+        return tokens;
     }
 
-    /** Refresh token ChatGPT: rotasi access + refresh, tanpa pairing ulang. */
+    /**
+     * Refresh token ChatGPT: terbitkan pasangan baru tanpa membunuh
+     * refresh/access lama (set multi-token maks 16, refresh 30 hari),
+     * jadi request paralel ChatGPT tidak kena 401 palsu. Refresh
+     * satu slot versi lama tetap diterima dan dimigrasikan ke set.
+     */
     public synchronized OAuthTokens refreshOAuthToken(String refreshToken) {
         if (refreshToken == null || refreshToken.trim().isEmpty()) return null;
         int id = findChatGptAgentId();
         if (id < 0) return null;
         try {
-            String stored = prefs.getString(
-                    "agent_" + id + "_oauth_refresh_enc", null);
-            if (stored == null) return null;
-            String expected = decrypt(stored);
             String supplied = sha256(refreshToken.trim());
-            if (!MessageDigest.isEqual(
-                    expected.getBytes(StandardCharsets.UTF_8),
-                    supplied.getBytes(StandardCharsets.UTF_8))) {
-                return null;
+            long now = System.currentTimeMillis();
+            JSONArray set = loadTokenSet(id, "oauth_refresh_set_enc");
+            if (tokenSetValid(set, supplied, now)) {
+                return issueOAuthTokens(supplied);
+            }
+            if (set.length() == 0) {
+                String stored = prefs.getString(
+                        "agent_" + id + "_oauth_refresh_enc", null);
+                if (stored != null && hashEquals(decrypt(stored),
+                        supplied)) {
+                    return issueOAuthTokens(supplied);
+                }
             }
         } catch (Exception e) {
             return null;
         }
-        return issueOAuthTokens();
+        return null;
     }
 
-    /** Maks 60 request terotentikasi per menit per agent. */
+    /** Maks 600 request terotentikasi per menit per agent (429 bila lewat). */
     private boolean rateLimitOk(int agentId) {
         long now = System.currentTimeMillis();
         long[] window = rateWindows.get(agentId);
@@ -736,7 +930,7 @@ public final class BridgeAuthentication {
             rateWindows.put(agentId, new long[]{now, 1});
             return true;
         }
-        return ++window[1] <= 60;
+        return ++window[1] <= 600;
     }
 
     private static String sha256(String value) throws Exception {
