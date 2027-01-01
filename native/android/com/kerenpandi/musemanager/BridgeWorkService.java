@@ -12,7 +12,7 @@ import android.os.IBinder;
 import android.provider.Settings;
 
 /**
- * Foreground service penjaga Ruang Kerja: menghidupkan bridge + layar kedua
+ * Foreground service penjaga Ruang Kerja: menghidupkan bridge
  * dan menjaga proses tetap hidup (termasuk sesudah restart lewat
  * BridgeBootReceiver). Token agent persisten di Keystore/prefs, jadi agent
  * yang sudah pairing cukup Tailscale nyala, tanpa kode baru.
@@ -80,7 +80,7 @@ public final class BridgeWorkService extends Service {
                     getSystemService(NOTIFICATION_SERVICE);
             if (nm != null && Build.VERSION.SDK_INT >= 26) {
                 nm.createNotificationChannel(new NotificationChannel(
-                        CHANNEL, "Muse layar kedua", NotificationManager.IMPORTANCE_LOW));
+                        CHANNEL, "Muse Manager", NotificationManager.IMPORTANCE_LOW));
             }
             Intent openIntent = new Intent(this, MuseWebActivity.class);
             openIntent.putExtra("bridge_open", true);

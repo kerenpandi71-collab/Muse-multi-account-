@@ -18,17 +18,15 @@ import org.json.JSONObject;
 public final class BridgeMcp {
     public static final String PROTOCOL_VERSION = "2025-03-26";
     public static final String SERVER_NAME = "muse-manager-ruang-kerja";
-    public static final String SERVER_VERSION = "1.7";
+    public static final String SERVER_VERSION = "1.8";
     /** Tools jalur ChatGPT: tanpa stop bridge/ssh/install. Terminal
      *  shell daemon bawaan UID 2000 (destruktif ditolak) + force_stop. */
     private static final java.util.Set<String> CHATGPT_TOOLS =
             new java.util.HashSet<>(java.util.Arrays.asList(
-                    "status", "apps", "ram", "lock", "unlock", "launch",
-                    "look", "look_grid", "tree", "ui", "windows",
-                    "accessibility", "tap_text", "input", "node",
-                    "set_text", "scroll", "wait_for", "nav", "ocr",
-                    "terminal", "force_stop", "termux_status", "display_start",
-                    "display_stop", "batch",
+                    "status", "apps", "ram",
+                    "terminal", "force_stop", "termux_status",
+                    "termux_run", "termux_run_async", "termux_job_status",
+                    "termux_job_stop",
                     "workspace_status", "workspace_list", "workspace_read",
                     "workspace_write", "workspace_mkdir",
                     "workspace_delete", "workspace_run",
@@ -75,11 +73,21 @@ public final class BridgeMcp {
                                     (chatgpt
                                     ? "Kamu ChatGPT terhubung ke Ruang Kerja "
                                     + "Muse Manager di HP pengguna lewat OAuth. "
-                                    + "Layar kedua terisolasi, layar utama "
-                                    + "tidak boleh diganggu. Tools dibatasi: "
+                                    + "Virtual display sudah dihapus; tidak "
+                                    + "ada kontrol layar. Tools dibatasi: "
                                     + "tidak ada stop bridge/SSH/install "
-                                    + "bebas. Terminal daemon UID 2000 atau "
-                                    + "Termux, perintah destruktif ditolak. "
+                                    + "bebas. PENTING dua terminal beda: "
+                                    + "tool terminal shell=daemon = Android "
+                                    + "shell UID 2000 (am/pm/dumpsys, TANPA "
+                                    + "Python/Git/pkg); tool termux_run = "
+                                    + "Termux terintegrasi asli (bash PRoot, "
+                                    + "Python/Git/pkg/pip/java, HOME Termux, "
+                                    + "/sdcard ter-bind). Perintah panjang "
+                                    + "seperti pkg install pakai "
+                                    + "termux_run_async lalu pantau "
+                                    + "termux_job_status. termux_status "
+                                    + "menunjukkan tool yang terpasang. "
+                                    + "Perintah destruktif ditolak. "
                                     + "Buat memodifikasi dan membangun "
                                     + "aplikasi pakai workspace_* tools: "
                                     + "workspace khusus ChatGPT terisolasi, "
@@ -93,25 +101,22 @@ public final class BridgeMcp {
                                     + "panjang dengan workspace_run_async, "
                                     + "install APK hasil build dengan "
                                     + "workspace_install_apk ke user 0, lalu "
-                                    + "uji di layar kedua. Jangan sentuh "
-                                    + "data profil, layar utama, pairing, "
-                                    + "atau Muse Manager sendiri. Lihat "
-                                    + "look/tree dulu, jangan tap buta, "
-                                    + "teks dirangkai lalu set_text sekali. "
-                                    + "Buat melihat UI: lock dulu, lalu "
-                                    + "look. Bila tool internal error "
+                                    + "uji lewat terminal/termux_run. "
+                                    + "Jangan sentuh data profil, pairing, "
+                                    + "atau Muse Manager sendiri. Bila "
+                                    + "tool internal error "
                                     + "berulang, URL tunnel mungkin "
                                     + "berputar: minta pengguna Salin URL "
                                     + "MCP terbaru dari panel Terminal dan "
                                     + "ganti URL plugin, jangan mengarang "
                                     + "hasil pengamatan."
-                                    : "Ruang Kerja Muse Manager: layar kedua "
-                                    + "terisolasi di HP pengguna, layar utama "
-                                    + "tidak boleh diganggu. Kamu punya "
-                                    + "layar sendiri (maks 4 agent, kelima "
-                                    + "antre). Lock opsional, perintah layar langsung membuat layarmu sendiri, "
-                                    + "lihat look/tree dulu, jangan tap "
-                                    + "koordinat buta. Perintah terminal "
+                                    : "Ruang Kerja Muse Manager di HP "
+                                    + "pengguna. Virtual display sudah "
+                                    + "dihapus; tidak ada kontrol layar. "
+                                    + "Terminal daemon UID 2000 vs "
+                                    + "termux_run Termux asli "
+                                    + "(Python/Git/pkg), workspace_* buat "
+                                    + "bangun aplikasi. Perintah terminal "
                                     + "destruktif butuh konfirmasi pengguna."));
                     return out.put("result", result);
                 }
@@ -173,54 +178,6 @@ public final class BridgeMcp {
             case "look_full": method = "GET"; path = "/v1/screen-full.jpg"; break;
             case "look_grid": method = "GET"; path = "/v1/screen-grid.jpg"; break;
             case "ocr": method = "GET"; path = "/v1/ocr"; break;
-            case "lock":
-                method = "POST"; path = "/v1/lock";
-                if (args.has("slot")) body.put("slot", args.optInt("slot", 0));
-                break;
-            case "unlock": method = "POST"; path = "/v1/unlock"; break;
-            case "launch":
-                method = "POST"; path = "/v1/launch";
-                body.put("package", args.optString("package", ""));
-                if (args.has("slot")) body.put("slot", args.optInt("slot", 0));
-                break;
-            case "tap_text":
-                method = "POST"; path = "/v1/tap-text";
-                body.put("text", args.optString("text", ""));
-                body.put("exact", args.optBoolean("exact"));
-                if (args.has("index")) body.put("index", args.optInt("index", 0));
-                if (args.has("node_id")) body.put("node_id", args.optString("node_id", ""));
-                break;
-            case "input":
-                method = "POST"; path = "/v1/input";
-                body = new JSONObject(args.toString());
-                break;
-            case "node":
-                method = "POST"; path = "/v1/node";
-                body = new JSONObject(args.toString());
-                break;
-            case "set_text":
-                method = "POST"; path = "/v1/set-text";
-                body = new JSONObject(args.toString());
-                break;
-            case "scroll":
-                method = "POST"; path = "/v1/scroll";
-                body.put("direction", args.optString("direction", "down"));
-                if (args.has("until_text")) {
-                    body.put("until_text", args.optString("until_text", ""));
-                }
-                if (args.has("maxScrolls")) {
-                    body.put("maxScrolls", args.optInt("maxScrolls", 10));
-                }
-                body.put("exact", args.optBoolean("exact"));
-                break;
-            case "wait_for":
-                method = "POST"; path = "/v1/wait-for";
-                body = new JSONObject(args.toString());
-                break;
-            case "nav":
-                method = "POST"; path = "/v1/nav";
-                body.put("action", args.optString("action", ""));
-                break;
             case "terminal":
                 method = "POST"; path = "/v1/terminal";
                 body.put("command", args.optString("command", ""));
@@ -237,15 +194,30 @@ public final class BridgeMcp {
                 body.put("package", args.optString("package", ""));
                 break;
             case "termux_status": method = "GET"; path = "/v1/termux/status"; break;
+            case "termux_run":
+                // Termux asli, bukan daemon UID 2000. Destruktif selalu
+                // ditolak untuk ChatGPT (confirmDestructive dipaksa false).
+                method = "POST"; path = "/v1/terminal";
+                body.put("command", args.optString("command", ""));
+                body.put("shell", "termux");
+                body.put("confirmDestructive", false);
+                body.put("timeoutSec", Math.max(5, Math.min(180,
+                        args.optInt("timeoutSec", 60))));
+                break;
+            case "termux_run_async":
+                method = "POST"; path = "/v1/termux/run-async";
+                body = new JSONObject(args.toString()); break;
+            case "termux_job_status":
+                method = "POST"; path = "/v1/termux/job-status";
+                body = new JSONObject(args.toString()); break;
+            case "termux_job_stop":
+                method = "POST"; path = "/v1/termux/job-stop";
+                body = new JSONObject(args.toString()); break;
             case "termux_install":
                 method = "POST"; path = "/v1/termux/install"; break;
             case "ssh_status": method = "GET"; path = "/v1/ssh/status"; break;
             case "ssh_start": method = "POST"; path = "/v1/ssh/start"; break;
             case "ssh_stop": method = "POST"; path = "/v1/ssh/stop"; break;
-            case "display_start":
-                method = "POST"; path = "/v1/display/start"; break;
-            case "display_stop":
-                method = "POST"; path = "/v1/display/stop"; break;
             case "workspace_status":
                 method = "POST"; path = "/v1/chatgpt-workspace/status"; break;
             case "workspace_list":
@@ -281,11 +253,6 @@ public final class BridgeMcp {
             case "workspace_install_apk":
                 method = "POST"; path = "/v1/chatgpt-workspace/install-apk";
                 body = new JSONObject(args.toString()); break;
-            case "batch":
-                method = "POST"; path = "/v1/batch";
-                body = new JSONObject(args.toString());
-                break;
-            case "stop": method = "POST"; path = "/v1/stop"; break;
             default:
                 return toolError("tool tidak dikenal: " + name);
         }
@@ -325,14 +292,12 @@ public final class BridgeMcp {
         // Whitelist ringkas: status penuh belasan KB lewat tunnel
         // gratis bikin ChatGPT timeout/internal error sesudah
         // beberapa tool. Yang dipertahankan hanya yang dibutuhkan
-        // ChatGPT buat lanjut: layar sendiri, 4 slot, daemon ADB,
+        // ChatGPT buat lanjut: daemon ADB,
         // tunnel, aksesibilitas.
         try {
             JSONObject slim = new JSONObject();
-            String[] keep = {"ok", "bridgeRunning", "mySlot",
-                    "myDisplayId", "activeDisplays", "maxDisplays",
-                    "queued", "queuePosition", "displays",
-                    "accessibility", "lastError"};
+            String[] keep = {"ok", "bridgeRunning", "virtualDisplay",
+                    "activeDisplays", "lastError"};
             for (String k : keep) {
                 if (body.has(k)) slim.put(k, body.opt(k));
             }
@@ -398,10 +363,19 @@ public final class BridgeMcp {
                     || name.equals("x") || name.equals("y")
                     || name.equals("x1") || name.equals("y1")
                     || name.equals("x2") || name.equals("y2")
-                    || name.equals("displayId") || name.equals("keyCode")) {
+                    || name.equals("keyCode")) {
                 type = "integer";
             }
-            properties.put(name, new JSONObject().put("type", type));
+            JSONObject propSchema = new JSONObject().put("type", type);
+            if (name.equals("shell")) {
+                propSchema.put("enum", new JSONArray()
+                        .put("daemon").put("termux"));
+                propSchema.put("description", "daemon=Android shell UID 2000 "
+                        + "(am/pm/dumpsys, tanpa Python/Git/pkg); "
+                        + "termux=Termux terintegrasi asli "
+                        + "(bash/Python/Git/pkg). Default daemon.");
+            }
+            properties.put(name, propSchema);
             if (req) required.put(name);
         }
         JSONObject out = new JSONObject()
@@ -413,9 +387,9 @@ public final class BridgeMcp {
 
     private static final java.util.Set<String> READ_ONLY_TOOLS =
             new java.util.HashSet<>(java.util.Arrays.asList(
-                    "status", "apps", "ram", "look", "look_full",
-                    "look_grid", "tree", "ui", "windows", "accessibility",
-                    "ocr", "termux_status", "ssh_status",
+                    "status", "apps", "ram",
+                    "termux_status", "termux_job_status",
+                    "ssh_status",
                     "workspace_status", "workspace_list", "workspace_read",
                     "workspace_job_status"));
 
@@ -440,73 +414,11 @@ public final class BridgeMcp {
         JSONArray all = new JSONArray();
         JSONArray tools = all;
         tools.put(tool("status",
-                "Status bridge, 4 layar agent (displays[]), layar kamu (mySlot/displayId), antrean, aksesibilitas, SSH.",
+                "Status bridge, daemon ADB, tunnel ChatGPT, SSH. Virtual display sudah dihapus.",
                 schema()));
         tools.put(tool("apps", "Daftar aplikasi launcher (nama + package).",
                 schema()));
         tools.put(tool("ram", "RAM total/tersedia/ZRAM + proses teratas.",
-                schema()));
-        tools.put(tool("lock",
-                "Klaim layar kamu sendiri (maks 4 agent bersamaan; "
-                + "agent kelima antre FIFO, ulangi sampai locked=true). "
-                + "Balasan berisi slot + displayId layar kamu. "
-                + "Opsional slot 1-4: pilihan eksplisit dihormati, "
-                + "terisi agent lain = antre/conflict, tidak direbut.",
-                schema("slot")));
-        tools.put(tool("unlock", "Lepas layar kamu buat agent antre (layar lain tetap jalan).", schema()));
-        tools.put(tool("launch",
-                "Buka aplikasi di layar kamu sendiri saja. "
-                + "Opsional slot 1-4 pilihan layar eksplisit.",
-                schema("package!", "slot")));
-        tools.put(tool("look",
-                "Tangkapan gambar layar kamu (540x960) buat dilihat.",
-                schema()));
-        tools.put(tool("look_full",
-                "Tangkapan gambar layar kamu resolusi penuh 720x1440.",
-                schema()));
-        tools.put(tool("look_grid",
-                "Screenshot layar kamu + grid koordinat tiap 120px "
-                + "(header X-Screenshot-Id).",
-                schema()));
-        tools.put(tool("tree",
-                "Node tree settled layar kamu: node_id per generation, "
-                + "teks/bounds/clickable. Node_id basi = stale_node.",
-                schema()));
-        tools.put(tool("ui", "Teks/tombol layar kamu + posisi.", schema()));
-        tools.put(tool("windows", "Jendela layar kamu + status 4 layar.",
-                schema()));
-        tools.put(tool("accessibility",
-                "Status izin aksesibilitas Muse Manager.", schema()));
-        tools.put(tool("tap_text",
-                "Tap tombol layar kamu: exact dulu, whole-word, substring; "
-                + "ambigu dilaporkan sebagai candidates (kirim index/node_id). "
-                + "Hasil memuat outcome sent/not_sent/unknown.",
-                schema("text", "exact", "index", "node_id")));
-        tools.put(tool("input",
-                "Input layar kamu: type tap/doubleTap/longPress/swipe/scroll/key/text "
-                + "(displayId layar kamu dari status; display lain ditolak).",
-                schema("type!", "displayId", "x", "y", "x1", "y1", "x2", "y2",
-                        "keyCode", "text")));
-        tools.put(tool("node",
-                "Aksi node aksesibilitas: click/longClick/focus/"
-                + "scrollForward/scrollBackward by text/description/viewId.",
-                schema("action", "text", "description", "viewId")));
-        tools.put(tool("set_text",
-                "Isi kolom teks layar kamu by text/description/viewId.",
-                schema("value!", "text", "description", "viewId")));
-        tools.put(tool("scroll",
-                "Scroll layar kamu down/up, opsional until_text + maxScrolls.",
-                schema("direction", "until_text", "maxScrolls", "exact")));
-        tools.put(tool("wait_for",
-                "Tunggu elemen muncul/hilang (text_gone) di layar kamu; "
-                + "selector text/description/viewId/package + exact.",
-                schema("text", "description", "viewId", "package", "exact",
-                        "text_gone", "timeoutSec")));
-        tools.put(tool("nav",
-                "Navigasi layar kamu: back/home/recents.",
-                schema("action!")));
-        tools.put(tool("ocr",
-                "OCR layar kamu via tesseract Termux bila terinstall.",
                 schema()));
         tools.put(tool("terminal",
                 "Terminal shell daemon (uid 2000) atau termux (bash+pkg). "
@@ -517,7 +429,32 @@ public final class BridgeMcp {
                 "Force-stop aplikasi sebagai shell UID 2000 (daemon "
                 + "bawaan Muse Manager). Paket sistem kritis ditolak.",
                 schema("package!")));
-        tools.put(tool("termux_status", "Status mode Termux.", schema()));
+        tools.put(tool("termux_status",
+                "Status Termux terintegrasi asli + tool terpasang "
+                + "(bash/pkg/python3/pip3/git/java/curl) + job aktif. "
+                + "Cek ini sebelum menyimpulkan Python/Git/pkg ada.",
+                schema()));
+        tools.put(tool("termux_run",
+                "Jalankan perintah di Termux terintegrasi ASLI Muse "
+                + "Manager (bash PRoot, HOME=/data/data/com.termux/"
+                + "files/home, /sdcard ter-bind): python3, pip, git, "
+                + "pkg, java, curl jalan di sini. Ini BUKAN terminal "
+                + "daemon UID 2000. Singkat maks 180 detik; pkg "
+                + "install/build panjang pakai termux_run_async. "
+                + "Perintah destruktif ditolak.",
+                schema("command!", "timeoutSec")));
+        tools.put(tool("termux_run_async",
+                "Job latar di Termux asli buat perintah panjang: "
+                + "pkg update/install -y, pip install, git clone, "
+                + "build. Maks 1800 detik, satu job sekaligus. "
+                + "Pantau termux_job_status. Destruktif ditolak.",
+                schema("command!", "label", "timeoutSec")));
+        tools.put(tool("termux_job_status",
+                "Status + ekor log job termux_run_async.",
+                schema("job_id")));
+        tools.put(tool("termux_job_stop",
+                "Stop job Termux yang sedang jalan.",
+                schema("job_id")));
         tools.put(tool("termux_install",
                 "Aktifkan Termux (unduh bootstrap resmi terverifikasi).",
                 schema()));
@@ -528,22 +465,6 @@ public final class BridgeMcp {
                 "Nyalakan SSH Termux (install openssh bila perlu).",
                 schema()));
         tools.put(tool("ssh_stop", "Matikan SSH Termux.", schema()));
-        tools.put(tool("display_start", "Buat layar kamu (dibuat malas, maks 4).",
-                schema()));
-        tools.put(tool("display_stop", "Tutup layar kamu saja; layar lain + bridge tetap jalan.",
-                schema()));
-        tools.put(tool("batch",
-                "Mode cepat: rangkaian aksi satu perintah jalan di HP "
-                + "di layar kamu. steps: [{action:launch,package,waitText},"
-                + "{action:tap_text,text,exact,index},"
-                + "{action:node,nodeAction:click,text},"
-                + "{action:set_text,value,text},"
-                + "{action:scroll,direction,until_text},"
-                + "{action:wait_for,text,timeoutMs},"
-                + "{action:nav,nav:back},{action:input,type:tap,x,y}]. "
-                + "Tunggu pintar elemen muncul, hasil per langkah + "
-                + "totalElapsedMs. stopOnError default true.",
-                schema("steps!", "stopOnError")));
         tools.put(tool("workspace_status",
                 "Status workspace bangun aplikasi khusus ChatGPT: "
                 + "isolasi, toolchain Java/aapt2/apksigner/d8, job aktif.",
@@ -589,10 +510,10 @@ public final class BridgeMcp {
         tools.put(tool("workspace_install_apk",
                 "Install APK dari workspace ChatGPT ke Android user 0 "
                 + "lewat daemon ADB. Muse Manager/paket sistem kritis "
-                + "ditolak; sesudah install uji dengan launch di layar kedua.",
+                + "ditolak; sesudah install uji lewat terminal/termux_run.",
                 schema("path!")));
         tools.put(tool("stop",
-                "STOP bridge + semua layar + SSH. Darurat.",
+                "STOP bridge + SSH. Darurat.",
                 schema()));
         if (!chatgpt) return all;
         JSONArray filtered = new JSONArray();
@@ -601,12 +522,15 @@ public final class BridgeMcp {
             if (t != null && CHATGPT_TOOLS.contains(t.optString("name"))) {
                 if ("terminal".equals(t.optString("name"))) {
                     t.put("description",
-                            "Terminal Muse Manager: shell=daemon = "
-                            + "daemon bawaan UID 2000 (am/pm/dumpsys "
-                            + "jalan, force-stop bisa), shell=termux = "
-                            + "bash+pkg Termux terintegrasi. Perintah "
-                            + "destruktif ditolak. Buat bangun aplikasi "
-                            + "pakai workspace_* tools yang terisolasi.");
+                            "Terminal Android shell daemon UID 2000 "
+                            + "(shell=daemon default: am/pm/dumpsys, "
+                            + "force-stop; TANPA Python/Git/pkg). "
+                            + "Buat Python/Git/pkg/pip pakai tool "
+                            + "termux_run (Termux asli) atau "
+                            + "shell=termux di sini. Perintah panjang "
+                            + "termux_run_async. Bangun aplikasi pakai "
+                            + "workspace_* terisolasi. Destruktif "
+                            + "ditolak.");
                 }
                 filtered.put(t);
             }

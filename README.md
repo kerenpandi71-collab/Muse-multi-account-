@@ -10,7 +10,7 @@ Dashboard lokal untuk mengelola hingga 100 profil Muse. Login dilakukan manual m
 - Ekspor/impor cadangan JSON
 - Tema gelap/terang dan layout responsif
 - PWA installable
-- Android Control Bridge + layar kedua virtual terisolasi (dashboard native tombol Bridge; pairing token, HTTPS pinning, STOP; lihat docs/ANDROID_CONTROL_BRIDGE.md)
+- Android Control Bridge: terminal daemon ADB UID 2000 + Termux terintegrasi asli (Python/Git/pkg) + workspace bangun aplikasi ChatGPT (pairing token, HTTPS pinning, STOP; lihat docs/ANDROID_CONTROL_BRIDGE.md). Virtual display dihapus di v7.7 atas permintaan pengguna.
 
 ## Jalankan
 ```bash

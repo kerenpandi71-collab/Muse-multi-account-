@@ -17,7 +17,7 @@ import java.nio.charset.StandardCharsets;
  * aplikasi lewat broadcast eksplisit ber-token dan dikirim ulang
  * berkala supaya aplikasi restart/update langsung terhubung lagi.
  *
- * Protokol binder sama persis daemon service daemon ADB, jadi layar kedua,
+ * Protokol binder sama persis daemon service daemon ADB, jadi terminal daemon,
  * input, launch, terminal UID 2000, dan force-stop jalan tanpa
  * aplikasi daemon ADB sama sekali.
  */

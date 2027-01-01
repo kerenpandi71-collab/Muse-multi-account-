@@ -1,19 +1,11 @@
 package com.kerenpandi.musemanager;
 
-import java.util.concurrent.locks.ReentrantLock;
 import org.json.JSONObject;
 
 /**
  * Router perintah bridge. Terminal shell hanya lewat POST /v1/terminal
  * terautentikasi, dengan pengaman perintah destruktif (konfirmasi eksplisit)
  * dan audit log. Endpoint lain tetap allowlist.
- *
- * Multi-layar: tiap agent (identitas ed25519 persisten) punya layar
- * sendiri maks 4 layar aktif; agent kelima antre FIFO dan ditolak 409
- * yang jelas, tidak merebut layar agent lain. Semua perintah layar
- * (launch/input/tap-text/node/set-text/scroll/wait/tree/ui/look/windows/
- * batch) memakai layar agent pemanggil saja, diserialkan per layar
- * sehingga agent berbeda jalan paralel.
  */
 public final class BridgeCommandRouter {
     public static final class Response {
@@ -75,9 +67,10 @@ public final class BridgeCommandRouter {
                 return new Response(200, new JSONObject().put("ok", true).put("token", token)
                         .put("agent", agentName)
                         .put("identity", "ed25519_persisten")
-                        .put("maxDisplays", BridgeDisplayPool.MAX_DISPLAYS)
-                        .put("note", "Identitas dikenal selamanya; sesi berikutnya "+ "challenge tanda tangan, tanpa kode pairing lagi. "
-                                + "Kamu dapat layar sendiri (maks 4 agent bersamaan)."));
+                        .put("note", "Identitas dikenal selamanya; sesi berikutnya "
+                                + "challenge tanda tangan, tanpa kode pairing lagi. "
+                                + "Virtual display sudah dihapus; pakai terminal "
+                                + "daemon/Termux + workspace."));
             }
             if ("POST".equals(method) && "/v1/auth/challenge".equals(path)) {
                 String challenge = auth.beginChallenge(
@@ -124,135 +117,10 @@ public final class BridgeCommandRouter {
         }
     }
 
-    /** Perintah yang mengeluarkan/mencari teks layar. */
-    private static boolean isTextCommand(String method, String path,
-                                         JSONObject body) {
-        switch (method + " " + path) {
-            case "GET /v1/ui":
-            case "GET /v1/tree":
-            case "GET /v1/windows":
-            case "GET /v1/ocr":
-            case "POST /v1/tap-text":
-            case "POST /v1/node":
-            case "POST /v1/set-text":
-            case "POST /v1/wait-for":
-                return true;
-            case "POST /v1/batch": {
-                org.json.JSONArray steps = body == null ? null
-                        : body.optJSONArray("steps");
-                if (steps == null) return false;
-                for (int i = 0; i < steps.length(); i++) {
-                    JSONObject step = steps.optJSONObject(i);
-                    if (step == null) continue;
-                    String action = step.optString("action", "");
-                    if (action.equals("tap_text") || action.equals("node")
-                            || action.equals("set_text")
-                            || action.equals("wait_for")
-                            || action.equals("ui")
-                            || step.has("until_text")
-                            || step.has("untilText")
-                            || step.has("waitText")) return true;
-                }
-                return false;
-            }
-            default:
-                return false;
-        }
-    }
 
-    /** Perintah yang butuh layar agent pemanggil (dibuat malas). */
-    private static boolean needsDisplay(String method, String path) {
-        switch (method + " " + path) {
-            case "POST /v1/lock":
-            case "GET /v1/screen.jpg":
-            case "GET /v1/screen.png":
-            case "GET /v1/screen-full.jpg":
-            case "GET /v1/screen-full.png":
-            case "GET /v1/screen-grid.jpg":
-            case "GET /v1/screen-grid.png":
-            case "GET /v1/look":
-            case "GET /v1/ui":
-            case "POST /v1/tap-text":
-            case "GET /v1/tree":
-            case "GET /v1/windows":
-            case "POST /v1/node":
-            case "POST /v1/set-text":
-            case "POST /v1/scroll":
-            case "POST /v1/wait-for":
-            case "POST /v1/nav":
-            case "GET /v1/ocr":
-            case "POST /v1/display/start":
-            case "POST /v1/launch":
-            case "POST /v1/input":
-            case "POST /v1/batch":
-                return true;
-            default:
-                return false;
-        }
-    }
 
-    /** Pilihan slot eksplisit dari body: slot/screen/displaySlot/number.
-     *  Batch: slot boleh di level atas body ATAU di langkah mana pun
-     *  (mis. {"action":"launch","slot":4}); langkah pertama yang
-     *  menyebut slot menang. Dulu slot langkah batch diabaikan dan
-     *  agent selalu dapat slot bebas terendah. */
-    static int preferredSlot(JSONObject body) {
-        if (body == null) return 0;
-        int top = preferredSlotFlat(body);
-        if (top > 0) return top;
-        org.json.JSONArray steps = body.optJSONArray("steps");
-        if (steps != null) {
-            for (int i = 0; i < steps.length(); i++) {
-                int n = preferredSlotFlat(steps.optJSONObject(i));
-                if (n > 0) return n;
-            }
-        }
-        return 0;
-    }
 
-    private static int preferredSlotFlat(JSONObject body) {
-        if (body == null) return 0;
-        String[] keys = {"slot", "screen", "displaySlot", "screenSlot",
-                "number", "layar"};
-        for (String k : keys) {
-            if (!body.has(k) || body.isNull(k)) continue;
-            Object v = body.opt(k);
-            int n = 0;
-            if (v instanceof Number) n = ((Number) v).intValue();
-            else {
-                String text = String.valueOf(v);
-                for (int i = 0; i < text.length(); i++) {
-                    char c = text.charAt(i);
-                    if (c >= '1' && c <= '4') { n = c - '0'; break; }
-                }
-            }
-            if (n >= 1 && n <= BridgeDisplayPool.MAX_DISPLAYS) return n;
-        }
-        return 0;
-    }
 
-    private Response queuedResponse(BridgeDisplayPool.Session session) {
-        JSONObject out = new JSONObject();
-        try {
-            out.put("ok", false);
-            out.put("queued", true);
-            out.put("locked", false);
-            out.put("position", session.position);
-            out.put("queuePosition", session.position);
-            out.put("maxDisplays", BridgeDisplayPool.MAX_DISPLAYS);
-            out.put("displays", bridge.displays().displaysJson(session.key));
-            out.put("queue", bridge.displays().queueJson());
-            out.put("preferredSlot", session.preferredSlot);
-            out.put("error", (session.preferredSlot > 0
-                    ? "Layar " + session.preferredSlot
-                            + " sedang dipakai agent lain; kamu antre "
-                    : "4 layar sedang dipakai agent lain; kamu antre ")
-                    + "posisi " + session.position
-                    + ". Ulangi POST /v1/lock berkala sebagai heartbeat "
-                    + "sampai locked=true. Layar agent lain tidak direbut.");
-        } catch (Exception ignored) {}
-        return new Response(409, out);
-    }
 
     /**
      * Jalur terautentikasi yang sama untuk HTTP dan MCP: agent sudah
@@ -282,248 +150,12 @@ public final class BridgeCommandRouter {
                     + "dengan tools terbatas"));
         }
         String tag = "[" + agent + "] ";
-        if (BridgePrivacy.isTextBlocked(bridge.context())
-                && isTextCommand(method, path, body)) {
-            audit.log(tag + path + " ditolak: mode blokir teks aktif "
-                    + "(agent hanya boleh lihat gambar layar)");
-            JSONObject blocked = new JSONObject();
-            try {
-                blocked.put("ok", false)
-                        .put("reason", "text_blocked")
-                        .put("error", "Mode blokir teks aktif: agent hanya "
-                                + "boleh melihat gambar/video layar kedua "
-                                + "(look/screen.jpg) dan tap koordinat. "
-                                + "tree/ui/tap-text/set-text diblokir demi "
-                                + "keamanan login. Matikan di panel Ruang "
-                                + "Kerja bila perlu.");
-            } catch (Exception ignored) {}
-            return new Response(403, blocked);
-        }
-        BridgeDisplayPool.Session session = null;
-        ReentrantLock slotLock = null;
         try {
-            if (needsDisplay(method, path)) {
-                int preferredSlot = preferredSlot(body);
-                session = bridge.displays().ensure(
-                        identity.key, agent, true, preferredSlot);
-                if (session.slotConflict && !session.queued) {
-                    JSONObject out = new JSONObject()
-                            .put("ok", false)
-                            .put("error", "Layar " + preferredSlot
-                                    + " sedang dipakai agent lain; "
-                                    + "pilihan slot tidak direbut dan "
-                                    + "perintah tidak dijalankan di layar lain. "
-                                    + "Pilih slot kosong atau tanpa slot.")
-                            .put("reason", "slot_occupied")
-                            .put("preferredSlot", preferredSlot)
-                            .put("mySlot", session.slot)
-                            .put("displays", bridge.displays()
-                                    .displaysJson(identity.key));
-                    audit.log(tag + path + " ditolak: Layar "
-                            + preferredSlot + " dipakai agent lain");
-                    return new Response(409, out);
-                }
-                if (session.queued) {
-                    // lock = polling antrean (200 locked=false, klien
-                    // lama mengulang sampai locked=true); perintah layar
-                    // lain ditolak 409 jelas.
-                    if ("POST /v1/lock".equals(method + " " + path)) {
-                        JSONObject out = queuedResponse(session).body;
-                        out.put("ok", true);
-                        audit.log(tag + "antre layar posisi "
-                                + session.position);
-                        return new Response(200, out);
-                    }
-                    audit.log(tag + path + " ditolak: antre layar posisi "
-                            + session.position + " (4 layar penuh)");
-                    return queuedResponse(session);
-                }
-                // Serial per layar; agent lain paralel di layarnya.
-                slotLock = bridge.displays().slotLock(session.slot);
-                slotLock.lock();
-                bridge.displays().touch(identity.key);
-            }
             switch (method + " " + path) {
-                case "POST /v1/lock": {
-                    JSONObject out = new JSONObject()
-                            .put("ok", true)
-                            .put("locked", true)
-                            .put("holder", agent)
-                            .put("youHold", true)
-                            .put("position", 0)
-                            .put("slot", session.slot)
-                            .put("number", session.slot)
-                            .put("label", "Layar " + session.slot)
-                            .put("displayId", session.displayId())
-                            .put("maxDisplays", BridgeDisplayPool.MAX_DISPLAYS)
-                            .put("displays", bridge.displays()
-                                    .displaysJson(identity.key))
-                            .put("idleTimeoutSec",
-                                    BridgeDisplayPool.IDLE_TIMEOUT_MS / 1000)
-                            .put("note", "Ini layar kamu sendiri (Layar "
-                                    + session.slot + "). Agent lain punya "
-                                    + "layar sendiri, tidak berebutan. "
-                                    + "POST /v1/unlock atau display/stop "
-                                    + "melepas layar ini; diam "
-                                    + (BridgeDisplayPool.IDLE_TIMEOUT_MS / 60000)
-                                    + " menit layar lepas otomatis.");
-                    audit.log(tag + "pegang layar " + session.slot
-                            + " id=" + session.displayId());
-                    return new Response(200, out);
-                }
-                case "POST /v1/unlock": {
-                    boolean keep = body != null
-                            && body.optBoolean("keepDisplay");
-                    if (keep) {
-                        bridge.displays().touch(identity.key);
-                        audit.log(tag + "unlock keepDisplay (layar tetap miliknya)");
-                        return new Response(200, new JSONObject()
-                                .put("ok", true).put("released", false)
-                                .put("keepDisplay", true)
-                                .put("displays", bridge.displays()
-                                        .displaysJson(identity.key)));
-                    }
-                    JSONObject result = bridge.displays().stopAgent(
-                            identity.key, agent, "unlock");
-                    result.put("released", true);
-                    audit.log(tag + "unlock: layar dilepas buat agent antre");
-                    return new Response(200, result);
-                }
                 case "GET /v1/status":
                     return new Response(200, bridge.statusJson(identity));
                 case "GET /v1/update/status":
                     return new Response(200, BridgeUpdateManager.pendingInfo(bridge.context()));
-                case "GET /v1/screen.jpg":
-                case "GET /v1/screen.png":
-                case "GET /v1/screen-full.jpg":
-                case "GET /v1/screen-full.png":
-                case "GET /v1/screen-grid.jpg":
-                case "GET /v1/screen-grid.png":
-                case "GET /v1/look": {
-                    boolean png = path.endsWith(".png");
-                    boolean full = path.contains("screen-full");
-                    boolean grid = path.contains("screen-grid");
-                    byte[] shot = grid
-                            ? session.manager.screenGridBytes(png)
-                            : session.manager.screenBytes(png, full);
-                    if (shot == null) {
-                        return new Response(409, error(
-                                "layar kamu belum ada frame; launch aplikasi dulu"));
-                    }
-                    String shotId = session.manager.lastScreenshotId();
-                    audit.log(tag + "tangkapan layar " + session.slot
-                            + " diminta (" + shot.length + " byte, "
-                            + shotId + (grid ? ", grid" : "") + ")");
-                    Response resp = new Response(200, new JSONObject(), shot,
-                            png ? "image/png" : "image/jpeg");
-                    resp.headers.put("X-Screenshot-Id", shotId);
-                    resp.headers.put("X-Display-Id",
-                            String.valueOf(session.displayId()));
-                    resp.headers.put("X-Slot", String.valueOf(session.slot));
-                    resp.headers.put("X-Generation",
-                            String.valueOf(BridgeAccessibilityService
-                                    .generation(session.displayId())));
-                    return resp;
-                }
-                case "GET /v1/ui":
-                    audit.log(tag + "teks UI layar " + session.slot + " diminta");
-                    return new Response(200, bridge.uiJson(session));
-                case "GET /v1/accessibility": {
-                    BridgeDisplayPool.Session mine = bridge.displays()
-                            .peek(identity.key, agent);
-                    return new Response(200,
-                            BridgeAccessibilityService.statusJson(
-                                    bridge.context(),
-                                    mine == null ? -1 : mine.displayId()));
-                }
-                case "POST /v1/tap-text": {
-                    String query = body == null ? null : body.optString("text", null);
-                    boolean exact = body != null && body.optBoolean("exact");
-                    int index = body == null ? 0 : body.optInt("index", 0);
-                    boolean indexGiven = body != null && body.has("index");
-                    String nodeId = body == null ? ""
-                            : body.optString("node_id", body.optString("nodeId", ""));
-                    audit.log(tag + "tap-text layar " + session.slot + ": "
-                            + (nodeId.isEmpty() ? query : nodeId));
-                    JSONObject result = BridgeAccessibilityService.tapText(
-                            bridge.context(), session.displayId(),
-                            query, exact, index, indexGiven, nodeId);
-                    result.put("slot", session.slot);
-                    audit.log(tag + "tap-text -> " + result.optString("method",
-                            result.optString("error", "?"))
-                            + " outcome=" + result.optString("outcome", "?"));
-                    int code = result.optBoolean("ok") ? 200
-                            : result.optBoolean("ambiguous")
-                                    || result.optBoolean("stale_node") ? 409 : 404;
-                    return new Response(code, result);
-                }
-                case "GET /v1/tree":
-                    audit.log(tag + "node tree layar " + session.slot + " diminta");
-                    return new Response(200, BridgeAccessibilityService.treeJson(
-                            bridge.context(), session.displayId())
-                            .put("slot", session.slot));
-                case "GET /v1/windows":
-                    audit.log(tag + "jendela layar " + session.slot + " diminta");
-                    return new Response(200, BridgeAccessibilityService.windowsJson(
-                            bridge.context(), session.displayId())
-                            .put("slot", session.slot)
-                            .put("displays", bridge.displays()
-                                    .displaysJson(identity.key)));
-                case "POST /v1/node":
-                case "POST /v1/set-text":
-                case "POST /v1/scroll":
-                case "POST /v1/wait-for":
-                case "POST /v1/nav": {
-                    int did = session.displayId();
-                    JSONObject result;
-                    if ("/v1/node".equals(path)) {
-                        result = BridgeAccessibilityService.nodeAction(
-                                bridge.context(), did, body,
-                                body == null ? "click" : body.optString("action", "click"));
-                    } else if ("/v1/set-text".equals(path)) {
-                        result = BridgeAccessibilityService.setText(
-                                bridge.context(), did, body,
-                                body == null ? "" : body.optString("value", ""));
-                    } else if ("/v1/scroll".equals(path)) {
-                        result = BridgeAccessibilityService.scroll(
-                                bridge.context(), did,
-                                body == null ? "down" : body.optString("direction", "down"),
-                                body == null ? "" : body.optString("until_text",
-                                        body.optString("untilText", "")),
-                                body == null ? 10 : body.optInt("maxScrolls", 10),
-                                body != null && body.optBoolean("exact"));
-                    } else if ("/v1/wait-for".equals(path)) {
-                        result = BridgeAccessibilityService.waitFor(
-                                bridge.context(), did, body,
-                                body == null ? 10 : body.optInt("timeoutSec", 10));
-                    } else {
-                        // Navigasi via key injection layar sendiri, BUKAN
-                        // performGlobalAction (itu menyentuh layar utama).
-                        String nav = body == null ? "" : body.optString("action", "");
-                        int keyCode = "back".equals(nav) ? 4
-                                : "home".equals(nav) ? 3
-                                : "recents".equals(nav) ? 187 : -1;
-                        if (keyCode < 0) {
-                            result = new JSONObject().put("ok", false)
-                                    .put("error", "action nav: back/home/recents");
-                        } else {
-                            result = bridge.input().input(new JSONObject()
-                                    .put("type", "key").put("displayId", did)
-                                    .put("keyCode", keyCode), did);
-                        }
-                    }
-                    result.put("slot", session.slot);
-                    audit.log(tag + path + " layar " + session.slot + " -> "
-                            + result.optBoolean("ok")
-                            + " outcome=" + result.optString("outcome", "-"));
-                    int code = result.optBoolean("ok") ? 200
-                            : result.optBoolean("ambiguous")
-                                    || result.optBoolean("stale_node") ? 409 : 404;
-                    return new Response(code, result);
-                }
-                case "GET /v1/ocr":
-                    audit.log(tag + "OCR layar " + session.slot + " diminta");
-                    return new Response(200, bridge.ocrJson(session));
                 case "GET /v1/ram":
                     audit.log(tag + "laporan RAM diminta");
                     return new Response(200, bridge.ramJson());
@@ -534,42 +166,6 @@ public final class BridgeCommandRouter {
                     audit.log(tag + "STOP bridge diterima via bridge");
                     bridge.stopFromCommand();
                     return new Response(200, new JSONObject().put("ok", true).put("stopped", true));
-                case "POST /v1/display/start": {
-                    JSONObject status = session.manager.status();
-                    status.put("displays", bridge.displays()
-                            .displaysJson(identity.key));
-                    audit.log(tag + "display/start layar " + session.slot);
-                    return new Response(200, status);
-                }
-                case "POST /v1/display/stop": {
-                    // Hanya layar agent ini; bridge + layar lain tetap.
-                    JSONObject result = bridge.displays().stopAgent(
-                            identity.key, agent, "display/stop");
-                    audit.log(tag + "display/stop: layarnya saja berhenti");
-                    return new Response(200, result);
-                }
-                case "POST /v1/launch": {
-                    String pkg = body == null ? null : body.optString("package", null);
-                    audit.log(tag + "launch " + pkg + " ke layar " + session.slot);
-                    JSONObject result = session.manager.launch(pkg);
-                    result.put("slot", session.slot);
-                    return new Response(200, result);
-                }
-                case "POST /v1/input": {
-                    audit.log(tag + "input "
-                            + (body == null ? "?" : body.optString("type", "?"))
-                            + " layar " + session.slot);
-                    JSONObject result = bridge.input()
-                            .input(body, session.displayId());
-                    result.put("slot", session.slot);
-                    return new Response(200, result);
-                }
-                case "POST /v1/batch": {
-                    JSONObject result = BridgeBatch.run(
-                            bridge, audit, agent, body, session);
-                    return new Response(result.optBoolean("ok") ? 200 : 400,
-                            result);
-                }
                 case "POST /v1/terminal": {
                     String command = body == null ? null : body.optString("command", null);
                     boolean confirmed = body != null && body.optBoolean("confirmDestructive");
@@ -593,10 +189,6 @@ public final class BridgeCommandRouter {
                                         + "terikat; tap Mulai Kerja dulu"));
                     }
                     JSONObject result = new JSONObject(out);
-                    if (result.optBoolean("ok")) {
-                        bridge.displays().clearLaunchedPackage(
-                                session.displayId(), pkg);
-                    }
                     audit.log(tag + "force-stop " + pkg + " ok="
                             + result.optBoolean("ok"));
                     return new Response(result.optBoolean("ok") ? 200 : 400,
@@ -671,6 +263,22 @@ public final class BridgeCommandRouter {
                 case "GET /v1/termux/status":
                     return new Response(200,
                             BridgeTermux.statusJson(bridge.context()));
+                case "POST /v1/termux/run-async": {
+                    JSONObject result = BridgeTermux.runAsyncJob(
+                            bridge.context(), audit, body);
+                    return new Response(result.optBoolean("ok") ? 200 : 400,
+                            result);
+                }
+                case "POST /v1/termux/job-status": {
+                    JSONObject result = BridgeTermux.jobStatus(body);
+                    return new Response(result.optBoolean("ok") ? 200 : 400,
+                            result);
+                }
+                case "POST /v1/termux/job-stop": {
+                    JSONObject result = BridgeTermux.jobStop(audit, body);
+                    return new Response(result.optBoolean("ok") ? 200 : 400,
+                            result);
+                }
                 case "POST /v1/termux/install":
                     audit.log(tag + "termux install diminta via bridge");
                     return new Response(200,
@@ -715,8 +323,6 @@ public final class BridgeCommandRouter {
             }
         } catch (Exception e) {
             return new Response(500, error(String.valueOf(e.getMessage())));
-        } finally {
-            if (slotLock != null) slotLock.unlock();
         }
     }
 
@@ -895,8 +501,8 @@ public final class BridgeCommandRouter {
          .append("<body style='font-family:sans-serif;background:#111;")
          .append("color:#fff;padding:24px;max-width:480px;margin:auto'>")
          .append("<h2>Hubungkan ChatGPT ke HP saya</h2>")
-         .append("<p>ChatGPT akan dapat layar kedua terisolasi + ")
-         .append("terminal Termux terbatas. Layar utama tidak disentuh. ")
+         .append("<p>ChatGPT akan dapat terminal Termux asli + ")
+         .append("workspace bangun aplikasi + terminal daemon terbatas. ")
          .append("Tidak ada stop bridge/SSH/install.</p>");
         if (!error.isEmpty()) {
             h.append("<p style='color:#ff9c9c'>").append(esc(error))

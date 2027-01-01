@@ -1,5 +1,18 @@
 # Android Control Bridge — Security and Integration Plan
 
+## Update v7.7: virtual display dihapus, Termux asli buat ChatGPT
+
+Atas permintaan pengguna semua virtual display Muse Manager dihapus:
+tidak ada lagi layar kedua, slot agent, preview melayang, kontrol UI/
+aksesibilitas, screenshot/OCR layar, lock/launch/input/batch. Yang
+tetap: 100 profil WebView, bridge pairing/OAuth ChatGPT, terminal
+daemon ADB UID 2000 (am/pm/dumpsys, tanpa Python/Git/pkg), Termux
+terintegrasi asli lewat tool `termux_run`/`termux_run_async`/
+`termux_job_status`/`termux_job_stop` (bash PRoot, Python/Git/pkg/pip,
+HOME Termux, /sdcard ter-bind, destruktif ditolak), workspace ChatGPT
+terisolasi buat bangun aplikasi, SSH Termux, tunnel Funnel.
+
+
 ## Goal
 Provide a controlled Android automation bridge for Muse Manager on the Redmi 12C. The bridge must not silently take over the user's primary screen.
 

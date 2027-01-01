@@ -5,7 +5,6 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.Parcel;
-import android.view.Surface;
 import java.util.ArrayList;
 import java.util.List;
 import org.json.JSONObject;
@@ -16,7 +15,8 @@ import org.json.JSONObject;
  * sekali, tanpa root, tanpa aplikasi pihak ketiga). Daemon
  * mengirim binder berkala; kelas ini menyimpannya, memberi tahu
  * callback saat terikat, menghidupkan ulang daemon saat binder
- * mati, dan meneruskan perintah layar/input/terminal ke daemon.
+ * mati, dan meneruskan perintah terminal/apps/RAM/force-stop
+ * ke daemon.
  */
 public final class DaemonHelper {
     private static DaemonHelper instance;
@@ -26,29 +26,9 @@ public final class DaemonHelper {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private volatile IBinder service;
     private volatile String state = "daemon ADB belum dimulai";
-    // Callback persisten: dipanggil tiap daemon (ter)ikat, supaya
-    // layar privat fallback upgrade sendiri sesudah daemon hidup.
+    // Callback persisten: dipanggil tiap daemon (ter)ikat.
     private final List<Runnable> boundCallbacks = new ArrayList<>();
     private boolean retryScheduled;
-    private volatile String lastCreateError = "";
-    private volatile String lastDisplayMode = "";
-    private final java.util.Map<Integer, String> modeBySlot =
-            new java.util.concurrent.ConcurrentHashMap<>();
-    private final java.util.Map<Integer, String> errorBySlot =
-            new java.util.concurrent.ConcurrentHashMap<>();
-    public String lastDisplayMode() { return lastDisplayMode; }
-    public String lastCreateError() { return lastCreateError; }
-    public String lastDisplayMode(int slot) {
-        String m = modeBySlot.get(slot);
-        return m == null ? "" : m;
-    }
-    public String lastCreateError(int slot) {
-        String e = errorBySlot.get(slot);
-        return e == null ? "" : e;
-    }
-    private volatile String lastCreateDiag = "";
-    public String lastCreateDiag() { return lastCreateDiag; }
-
     private DaemonHelper(Context context, BridgeAuditLogger audit) {
         this.context = context.getApplicationContext();
         this.audit = audit;
@@ -155,73 +135,6 @@ public final class DaemonHelper {
         }, 10_000);
     }
 
-    /** Buat layar slot ini lewat daemon shell. Return displayId/-1. */
-    public int createDisplayViaService(Surface surface, int width, int height,
-                                       int dpi, int slot) {
-        IBinder binder = service;
-        if (binder == null) return -1;
-        Parcel data = Parcel.obtain();
-        Parcel reply = Parcel.obtain();
-        try {
-            data.writeParcelable(surface, 0);
-            data.writeInt(width);
-            data.writeInt(height);
-            data.writeInt(dpi);
-            // allowOverlay=0 selalu: overlay display sistem menampilkan
-            // jendela di layar utama, tidak pernah fallback otomatis.
-            data.writeInt(0);
-            data.writeInt(slot);
-            binder.transact(BridgeDaemonService.TX_CREATE_DISPLAY, data, reply, 0);
-            int id = reply.readInt();
-            String error = reply.readString();
-            String diag = reply.dataAvail() > 0 ? reply.readString() : "";
-            String mode = reply.dataAvail() > 0 ? reply.readString() : "";
-            lastDisplayMode = mode == null ? "" : mode;
-            lastCreateError = error == null ? "" : error;
-            modeBySlot.put(slot, lastDisplayMode);
-            errorBySlot.put(slot, lastCreateError);
-            lastCreateDiag = diag == null ? "" : diag;
-            audit.log("daemon createDisplay layar " + slot + " id=" + id
-                    + (error == null || error.isEmpty() ? "" : " error=" + error)
-                    + (lastCreateDiag.isEmpty() ? "" : " diag=" + lastCreateDiag));
-            return id;
-        } catch (Throwable e) {
-            lastCreateError = e.getClass().getSimpleName() + ": " + String.valueOf(e.getMessage());
-            errorBySlot.put(slot, lastCreateError);
-            audit.log("daemon createDisplay layar " + slot + " gagal: " + lastCreateError);
-            return -1;
-        } finally {
-            data.recycle();
-            reply.recycle();
-        }
-    }
-
-    /** Launch lewat shell ke layar slot ini. Return "" bila terkirim. */
-    public String launchViaService(String packageName, int slot) {
-        awaitBound(40_000);
-        IBinder binder = service;
-        if (binder == null) return "daemon belum terikat";
-        Parcel data = Parcel.obtain();
-        Parcel reply = Parcel.obtain();
-        try {
-            data.writeString(packageName);
-            data.writeInt(slot);
-            binder.transact(BridgeDaemonService.TX_LAUNCH, data, reply, 0);
-            int ok = reply.readInt();
-            String error = reply.readString();
-            audit.log("daemon launch layar " + slot + " pkg=" + packageName + " ok=" + (ok == 1)
-                    + (error == null || error.isEmpty() ? "" : " error=" + error));
-            return ok == 1 ? "" : (error == null ? "launch ditolak" : error);
-        } catch (Throwable e) {
-            audit.log("daemon launch throwable: " + e.getClass().getSimpleName()
-                    + ": " + String.valueOf(e.getMessage()));
-            return e.getClass().getSimpleName() + ": " + String.valueOf(e.getMessage());
-        } finally {
-            data.recycle();
-            reply.recycle();
-        }
-    }
-
     /** Daftar aplikasi launcher via shell (visibilitas penuh). Null bila belum terikat. */
     public String appsViaService() {
         IBinder binder = service;
@@ -233,29 +146,6 @@ public final class DaemonHelper {
             return reply.readString();
         } catch (Exception e) {
             audit.log("daemon apps gagal: " + e.getClass().getSimpleName() + ": " + e.getMessage());
-            return null;
-        } finally {
-            data.recycle();
-            reply.recycle();
-        }
-    }
-
-    /** Teks UI layar kedua via shell (uiautomator dump). Null bila belum terikat. */
-    public String uiViaService(String expectedPackage, int width, int height,
-                               int slot) {
-        IBinder binder = service;
-        if (binder == null) return null;
-        Parcel data = Parcel.obtain();
-        Parcel reply = Parcel.obtain();
-        try {
-            data.writeString(expectedPackage == null ? "" : expectedPackage);
-            data.writeInt(width);
-            data.writeInt(height);
-            data.writeInt(slot);
-            binder.transact(BridgeDaemonService.TX_UI, data, reply, 0);
-            return reply.readString();
-        } catch (Exception e) {
-            audit.log("daemon ui gagal: " + e.getClass().getSimpleName() + ": " + e.getMessage());
             return null;
         } finally {
             data.recycle();
@@ -343,55 +233,6 @@ public final class DaemonHelper {
         }
     }
 
-    /** Lepas satu slot (1..4); slot 0 = semua layar (STOP bridge). */
-    public void releaseDisplayViaService(int slot) {
-        IBinder binder = service;
-        if (binder == null) return;
-        Parcel data = Parcel.obtain();
-        Parcel reply = Parcel.obtain();
-        try {
-            data.writeInt(slot);
-            binder.transact(BridgeDaemonService.TX_RELEASE_DISPLAY, data, reply, 0);
-        } catch (Throwable ignored) {
-        } finally {
-            data.recycle();
-            reply.recycle();
-        }
-    }
-
-    public boolean injectMotionViaService(int displayId, int action, float x, float y) {
-        return transactInput(BridgeDaemonService.TX_INJECT_MOTION, displayId, action, x, y, 0);
-    }
-
-    public boolean injectKeyViaService(int displayId, int keyCode, int action) {
-        return transactInput(BridgeDaemonService.TX_INJECT_KEY, displayId, keyCode, 0, 0, action);
-    }
-
-    private boolean transactInput(int tx, int displayId, int a, float x, float y, int action) {
-        IBinder binder = service;
-        if (binder == null || displayId <= 0) return false;
-        Parcel data = Parcel.obtain();
-        Parcel reply = Parcel.obtain();
-        try {
-            data.writeInt(displayId);
-            if (tx == BridgeDaemonService.TX_INJECT_MOTION) {
-                data.writeInt(a);
-                data.writeFloat(x);
-                data.writeFloat(y);
-            } else {
-                data.writeInt(a);
-                data.writeInt(action);
-            }
-            binder.transact(tx, data, reply, 0);
-            return reply.readInt() == 1;
-        } catch (Exception e) {
-            return false;
-        } finally {
-            data.recycle();
-            reply.recycle();
-        }
-    }
-
     public JSONObject statusJson() {
         JSONObject out = new JSONObject();
         try {
@@ -411,8 +252,6 @@ public final class DaemonHelper {
             out.put("adbPaired", daemon.adb().wasPaired());
             out.put("spawnFailed", daemon.spawnFailed());
             out.put("lastError", daemon.lastError());
-            out.put("displayMode", lastDisplayMode);
-            out.put("lastCreateDiag", lastCreateDiag);
             out.put("note", "Daemon ADB bawaan Muse Manager "
                     + "(Wireless Debugging pairing sekali, tanpa root, "
                     + "shell UID 2000).");

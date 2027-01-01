@@ -64,8 +64,6 @@ public final class AndroidControlBridge {
     private final Context context;
     private final BridgeAuditLogger audit;
     private final BridgeAuthentication auth;
-    private final BridgeDisplayPool displays;
-    private final SecondaryInputController input;
     private final BridgeCommandRouter router;
     private volatile boolean running;
     private volatile SSLServerSocket serverSocket;
@@ -81,8 +79,6 @@ public final class AndroidControlBridge {
         this.context = context.getApplicationContext();
         this.audit = new BridgeAuditLogger(this.context);
         this.auth = new BridgeAuthentication(this.context);
-        this.displays = new BridgeDisplayPool(this.context, audit);
-        this.input = new SecondaryInputController(this.context, displays, audit);
         this.router = new BridgeCommandRouter(this, auth, audit);
     }
 
@@ -92,8 +88,6 @@ public final class AndroidControlBridge {
     }
 
     public Context context() { return context; }
-    public BridgeDisplayPool displays() { return displays; }
-    public SecondaryInputController input() { return input; }
     public BridgeAuditLogger audit() { return audit; }
     public boolean isRunning() { return running; }
     public String pairingCode() { return pairingCode; }
@@ -149,7 +143,6 @@ public final class AndroidControlBridge {
             serverThread.setDaemon(true);
             serverThread.start();
             startChatGptTunnelListener();
-            // Layar dibuat malas per agent (maks 4), bukan saat start.
             rememberWasActive(true);
             lastError = "";
             audit.log("bridge HTTPS start port=" + PORT + " tls=" + tlsSource
@@ -172,37 +165,13 @@ public final class AndroidControlBridge {
         }
     }
 
-    /**
-     * Upgrade layar ke jalur daemon ADB begitu daemon service terikat/terikat
-     * ulang. Satu Runnable yang sama didaftarkan sekali (dedupe di
-     * DaemonHelper), jadi rebind sesudah update/restart otomatis
-     * meng-upgrade layar privat fallback tanpa Mulai Kerja ulang.
-     */
-    private final Runnable upgradeDisplayOnBound = this::upgradeDisplayOnBound;
 
-    private void upgradeDisplayOnBound() {
-        try {
-            if (!running) return;
-            // Upgrade hanya layar yang sudah teralokasi ke agent;
-            // layar kosong tidak dibuat (malas, hemat RAM).
-            displays.upgradeOnBound();
-            showWorkNotification();
-        } catch (Throwable e) {
-            lastError = "upgrade layar gagal: " + e.getClass().getSimpleName()
-                    + ": " + String.valueOf(e.getMessage());
-            audit.log(lastError);
-        }
-    }
 
-    /** Satu tap: bridge hidup, kode pairing tampil sekali, layar kedua aktif. Tanpa aplikasi tambahan. */
+    /** Satu tap: bridge hidup, kode pairing tampil sekali. Tanpa virtual display. */
     public synchronized JSONObject startWork() {
         JSONObject out = start(false);
         if (!running) return out;
-        DaemonHelper daemon = DaemonHelper.get(context, audit);
-        // Bind/retry daemon service; callback upgrade meng-upgrade layar
-        // teralokasi begitu terikat. Layar sendiri dibuat malas saat
-        // agent pertama butuh (maks 4, satu per agent).
-        daemon.onBound(upgradeDisplayOnBound);
+        // Daemon ADB diikat malas saat terminal/force-stop pertama.
         showWorkNotification();
         return statusJson();
     }
@@ -225,8 +194,7 @@ public final class AndroidControlBridge {
         try { if (chatgptSocket != null) chatgptSocket.close(); } catch (Exception ignored) {}
         chatgptSocket = null;
         BridgeSsh.stop(context, audit, false);
-        displays.stopAll("STOP bridge");
-        audit.log("bridge STOP, semua layar dibersihkan");
+        audit.log("bridge STOP");
     }
 
     void stopFromCommand() {
@@ -240,7 +208,6 @@ public final class AndroidControlBridge {
     }
 
     public synchronized void revokePairing() {
-        displays.stopAll("semua pairing dicabut");
         auth.revoke();
         pairingCode = running ? auth.beginPairing() : "";
         audit.log("semua agent dicabut dari dashboard");
@@ -250,30 +217,12 @@ public final class AndroidControlBridge {
     public int agentCount() { return auth.agentCount(); }
     public int maxAgents() { return BridgeAuthentication.MAX_AGENTS; }
 
+
+
+
     public synchronized void revokeAgent(int id) {
         String name = auth.revokeAgent(id);
-        if (name != null) {
-            // Layar agent yang dicabut dilepas; layar agent lain utuh.
-            // Di thread sendiri: menunggu operasi layar itu selesai
-            // tidak boleh membekukan panel.
-            String key = "agent:" + id;
-            new Thread(() -> displays.stopAgent(key, name,
-                    "identitas dicabut"), "muse-revoke-display").start();
-            audit.log(name + " dicabut dari dashboard, layarnya dilepas");
-        }
-    }
-
-    /** Bebaskan semua layar dari panel; bridge tetap jalan. */
-    public void forceReleaseScreenLock() {
-        new Thread(() -> displays.stopAll("dibebaskan pengguna dari panel"),
-                "muse-release-displays").start();
-        audit.log("semua layar dibebaskan pengguna dari panel");
-    }
-
-    /** STOP satu layar dari panel; layar lain + bridge tetap jalan. */
-    public void stopDisplaySlot(int slot) {
-        new Thread(() -> displays.stopSlot(slot, "STOP dari panel"),
-                "muse-stop-display-" + slot).start();
+        if (name != null) audit.log(name + " dicabut dari dashboard");
     }
 
     /** Alamat IPv4 perangkat (Tailscale/Wi-Fi) buat instruksi agent lain. */
@@ -323,19 +272,12 @@ public final class AndroidControlBridge {
             out.put("maxAgents", BridgeAuthentication.MAX_AGENTS)
                     .put("agentLimit", "tanpa_batas")
                     .put("authMode", "ed25519_persisten_challenge");
-            String callerKey = caller == null ? null : caller.key;
-            String callerName = caller == null ? "" : caller.name;
-            out.put("screenLock", displays.screenLockJson(callerKey));
-            JSONObject pool = displays.poolStatusJson(callerKey, callerName);
-            out.put("displays", pool.optJSONArray("displays"));
-            out.put("maxDisplays", pool.optInt("maxDisplays"));
-            out.put("activeDisplays", pool.optInt("activeDisplays"));
-            out.put("displayQueue", pool.optJSONArray("queue"));
-            out.put("mySlot", pool.optInt("mySlot"));
-            out.put("myDisplayId", pool.optInt("myDisplayId"));
-            out.put("displayId", pool.optInt("displayId"));
-            out.put("queued", pool.optBoolean("queued"));
-            out.put("queuePosition", pool.optInt("queuePosition"));
+            out.put("virtualDisplay", new JSONObject()
+                    .put("removed", true)
+                    .put("note", "Virtual display dihapus atas "
+                            + "permintaan pengguna; agent memakai "
+                            + "terminal daemon/Termux + workspace."));
+            out.put("activeDisplays", 0);
             out.put("autostartAfterRestart", wasActiveBeforeRestart(context));
             out.put("bootNote", bootNote);
             out.put("pairingActive", auth.pairingActive());
@@ -344,14 +286,8 @@ public final class AndroidControlBridge {
             out.put("lastPairFailReason", auth.lastPairFailReason());
             out.put("device", Build.MANUFACTURER + " " + Build.MODEL);
             out.put("androidApi", Build.VERSION.SDK_INT);
-            out.put("daemon", displays.daemonStatus());
-            // Kompat klien lama: secondaryDisplay = layar agent pemanggil
-            // sendiri (panel tanpa agent = layar utama aktif).
-            out.put("secondaryDisplay", caller == null
-                    ? displays.status()
-                    : displays.callerStatusJson(callerKey, callerName));
-            out.put("input", input.status());
-            out.put("accessibility", BridgeAccessibilityService.statusJson(context));
+            out.put("daemon",
+                    DaemonHelper.get(context, audit).statusJson());
             out.put("mcp", new JSONObject()
                     .put("endpoint", "/mcp")
                     .put("transport", "streamable_http_json_rpc")
@@ -424,109 +360,7 @@ public final class AndroidControlBridge {
         return out;
     }
 
-    /**
-     * Teks/tombol layar kedua. Jalur utama aksesibilitas resmi (node persis,
-     * hanya jendela display kedua); fallback uiautomator daemon ADB terverifikasi.
-     */
-    public JSONObject uiJson(BridgeDisplayPool.Session session) {
-        JSONObject out = new JSONObject();
-        try {
-            SecondaryDisplayManager manager = session == null
-                    ? null : session.manager;
-            if (manager == null || !manager.isActive()) {
-                out.put("ok", false).put("error", "layar agent ini belum aktif");
-                return out;
-            }
-            if (BridgeAccessibilityService.connected()) {
-                JSONObject a11y = BridgeAccessibilityService.uiJson(
-                        context, manager.displayId());
-                if (a11y.optBoolean("ok")) return a11y;
-                audit.log("ui aksesibilitas belum terbukti, fallback uiautomator: "
-                        + a11y.optString("error", "?"));
-            }
-            String shell = DaemonHelper.get(context, audit).uiViaService(
-                    manager.launchedPackage(),
-                    SecondaryDisplayManager.WIDTH,
-                    SecondaryDisplayManager.HEIGHT, session.slot);
-            if (shell != null && !shell.isEmpty()) {
-                JSONObject parsed = new JSONObject(shell);
-                parsed.put("displayId", manager.displayId());
-                parsed.put("slot", session.slot);
-                return parsed;
-            }
-            out.put("ok", false);
-            out.put("displayId", manager.displayId());
-            out.put("slot", session.slot);
-            out.put("error", "teks UI tidak tersedia: daemon service daemon ADB belum terikat; "
-                    + "pakai GET /v1/screen.jpg buat melihat layar kamu");
-        } catch (Exception e) {
-            try { out.put("ok", false).put("error", String.valueOf(e.getMessage())); }
-            catch (Exception ignored) {}
-        }
-        return out;
-    }
 
-    /**
-     * OCR hemat: tesseract dari Termux (unduh-saat-diminta), tanpa
-     * membengkakkan APK. Screenshot layar kedua ditulis ke home Termux,
-     * dibaca tesseract, file dihapus sesudahnya.
-     */
-    public JSONObject ocrJson(BridgeDisplayPool.Session session) {
-        JSONObject out = new JSONObject();
-        try {
-            SecondaryDisplayManager manager = session == null
-                    ? null : session.manager;
-            if (manager == null || !manager.isActive()) {
-                return out.put("ok", false).put("error", "layar agent ini belum aktif");
-            }
-            if (!BridgeTermux.isInstalled(context)) {
-                return out.put("ok", false).put("error",
-                        "OCR butuh Termux aktif + paket tesseract. Aktifkan Termux "
-                        + "di panel, lalu di terminal: pkg install tesseract");
-            }
-            byte[] shot = manager.screenBytes(true, true);
-            if (shot == null) {
-                return out.put("ok", false).put("error", "belum ada frame layar kedua");
-            }
-            // File OCR per slot: agent paralel tidak saling menimpa.
-            java.io.File img = new java.io.File(BridgeTermux.homeDir(context),
-                    ".muse-ocr-" + session.slot + ".png");
-            try (java.io.FileOutputStream fos = new java.io.FileOutputStream(img)) {
-                fos.write(shot);
-            }
-            // Sekali pasang otomatis: mirror lama (ustc) mati/lambat,
-            // ganti resmi packages.termux.dev, pkg install tesseract.
-            // Panggilan OCR pertama bisa beberapa menit, sesudahnya cepat.
-            JSONObject result = BridgeTermux.runGuest(context, audit,
-                    "if ! command -v tesseract >/dev/null 2>&1; then "
-                            + "grep -q ustc $PREFIX/etc/apt/sources.list 2>/dev/null && "
-                            + "echo 'deb https://packages.termux.dev/apt/termux-main stable main' "
-                            + "> $PREFIX/etc/apt/sources.list; "
-                            + "pkg update -y >/dev/null 2>&1; "
-                            + "pkg install -y tesseract >/dev/null 2>&1; fi; "
-                            + "command -v tesseract >/dev/null 2>&1 || { echo __NO_TESSERACT__; exit 0; }; "
-                            + "OMP_THREAD_LIMIT=1 KMP_AFFINITY=disabled tesseract ~/.muse-ocr-" + session.slot
-                            + ".png stdout 2>/dev/null; rm -f ~/.muse-ocr-"
-                            + session.slot + ".png",
-                    300);
-            String text = result.optString("output", "");
-            if (text.contains("__NO_TESSERACT__")) {
-                return out.put("ok", false).put("error",
-                        "tesseract gagal dipasang otomatis (jaringan/mirror "
-                        + "Termux); coba lagi, atau di terminal Termux: "
-                        + "pkg install tesseract");
-            }
-            out.put("ok", result.optBoolean("ok"));
-            out.put("source", "tesseract_termux");
-            out.put("displayId", manager.displayId());
-            out.put("slot", session.slot);
-            out.put("text", text.trim());
-        } catch (Exception e) {
-            try { out.put("ok", false).put("error", String.valueOf(e.getMessage())); }
-            catch (Exception ignored) {}
-        }
-        return out;
-    }
 
     /** Laporan RAM; utama via daemon ADB shell, fallback /proc/meminfo. */
     public JSONObject ramJson() {
@@ -586,7 +420,7 @@ public final class AndroidControlBridge {
             if (nm == null) return;
             if (Build.VERSION.SDK_INT >= 26) {
                 nm.createNotificationChannel(new NotificationChannel(
-                        CHANNEL, "Muse layar kedua", NotificationManager.IMPORTANCE_LOW));
+                        CHANNEL, "Muse Manager", NotificationManager.IMPORTANCE_LOW));
             }
             Intent stopIntent = new Intent(context, MuseWebActivity.class);
             stopIntent.putExtra("bridge_stop", true);
@@ -605,10 +439,7 @@ public final class AndroidControlBridge {
                     .setSmallIcon(android.R.drawable.stat_sys_download_done)
                     .setContentTitle("Muse sedang kerja")
                     .setContentText(!bootNote.isEmpty() ? bootNote
-                            : displays.activeCount() > 0
-                            ? displays.activeCount() + " layar agent aktif. "
-                                    + "Layar utama bebas kamu pakai."
-                            : "Bridge aktif. Layar agent dibuat saat dibutuhkan.")
+                            : "Bridge aktif. Terminal + workspace siap.")
                     .setOngoing(true)
                     .setContentIntent(openPi)
                     .addAction(android.R.drawable.ic_menu_close_clear_cancel, "STOP", stopPi)

@@ -384,7 +384,7 @@ public class MuseWebActivity extends Activity {
         }
     }
 
-    /** Panel hilang total; bridge + layar kedua tetap jalan di belakang.
+    /** Panel hilang total; bridge tetap jalan di belakang.
      *  Buka lagi hanya lewat tombol Ruang Kerja atau notifikasi. */
     /** Di Ruang Kerja: daftar profil, Backup/Restore, dan teks geser
      *  profil disembunyikan. Tutup panel lewat tombol Tutup hijau
@@ -425,7 +425,7 @@ public class MuseWebActivity extends Activity {
     private void handleBridgeIntent(Intent intent) {
         if (intent == null) return;
         if (intent.getBooleanExtra("bridge_stop", false)) {
-            // Bridge + layar kedua tetap jalan saat panel/activity disembunyikan;
+            // Bridge tetap jalan saat panel/activity disembunyikan;
         // berhenti hanya lewat tombol STOP / notifikasi STOP.
             if (bridgeDashboardView != null) hideBridgeDashboard(false);
         } else if (intent.getBooleanExtra("bridge_open", false)) {
@@ -1680,7 +1680,7 @@ public class MuseWebActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        // Bridge + layar kedua tetap jalan saat panel/activity disembunyikan;
+        // Bridge tetap jalan saat panel/activity disembunyikan;
         // berhenti hanya lewat tombol STOP / notifikasi STOP.
         if (pendingFileChooser != null) {
             pendingFileChooser.onReceiveValue(null);

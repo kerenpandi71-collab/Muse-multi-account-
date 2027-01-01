@@ -2,7 +2,6 @@ package com.kerenpandi.musemanager;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -25,9 +24,10 @@ import android.widget.Toast;
 import org.json.JSONObject;
 
 /**
- * Panel sederhana: ini "ruang kerja kedua" untuk Muse.
- * Pengguna cukup tap Mulai Kerja sekali; panel bisa disembunyikan dan
- * bridge + layar kedua tetap jalan. Detail teknis ada di menu Lanjutan.
+ * Panel sederhana Ruang Kerja Muse Manager: terminal daemon ADB
+ * UID 2000 + Termux asli terintegrasi + workspace agent.
+ * Pengguna cukup tap Mulai Kerja sekali; panel bisa disembunyikan
+ * dan bridge tetap jalan. Detail teknis ada di menu Lanjutan.
  */
 public final class BridgeDashboard {
     private final Activity activity;
@@ -41,12 +41,6 @@ public final class BridgeDashboard {
     private LinearLayout pairingBox;
     private LinearLayout agentsList;
     private String agentsSignature = "";
-    private TextView queueStatus;
-    private LinearLayout displaysList;
-    private String displaysSignature = "";
-    private Button forceReleaseButton;
-    private TextView accessibilityStatus;
-    private Button accessibilityButton;
     private LinearLayout updateBox;
     private TextView updateDetail;
     private TextView pairingCodeView;
@@ -145,28 +139,6 @@ public final class BridgeDashboard {
         stopLp.setMargins(0, dp(12), 0, 0);
         root.addView(stop, stopLp);
 
-        final Button privacyToggle = designButton("", Color.rgb(31, 31, 36),
-                Color.WHITE);
-        Runnable privacyLabel = () -> privacyToggle.setText(
-                BridgePrivacy.isTextBlocked(activity)
-                        ? "Blokir teks: HIDUP (agent hanya lihat gambar)"
-                        : "Blokir teks: mati");
-        privacyLabel.run();
-        privacyToggle.setTextSize(14);
-        privacyToggle.setOnClickListener(v -> {
-            boolean now = !BridgePrivacy.isTextBlocked(activity);
-            BridgePrivacy.setTextBlocked(activity, now);
-            privacyLabel.run();
-            Toast.makeText(activity, now
-                    ? "Blokir teks hidup: agent hanya lihat gambar layar"
-                    : "Blokir teks mati: agent bisa baca teks lagi",
-                    Toast.LENGTH_LONG).show();
-        });
-        LinearLayout.LayoutParams privacyLp =
-                new LinearLayout.LayoutParams(-1, dp(52));
-        privacyLp.setMargins(0, dp(12), 0, 0);
-        root.addView(privacyToggle, privacyLp);
-
         Button adbPair = designButton("Pairing ADB (sekali, tanpa root)",
                 Color.rgb(31, 31, 36), Color.WHITE);
         adbPair.setTextSize(14);
@@ -176,30 +148,6 @@ public final class BridgeDashboard {
         adbLp.setMargins(0, dp(12), 0, 0);
         root.addView(adbPair, adbLp);
 
-
-        Button floatingPreview = button("Lihat layar melayang", v -> {
-            if (!bridge.isRunning()) {
-                Toast.makeText(activity, "Tap Mulai Kerja dulu",
-                        Toast.LENGTH_SHORT).show();
-                return;
-            }
-            if (!bridge.displays().isActive()) {
-                Toast.makeText(activity,
-                        "Belum ada layar aktif; layar dibuat saat agent kerja",
-                        Toast.LENGTH_SHORT).show();
-                return;
-            }
-            detach();
-            if (this.onHide != null) this.onHide.run();
-            BridgeFloatingPreview.show(activity);
-        });
-        floatingPreview.setCompoundDrawables(MuseIcons.icon(MuseIcons.RUANG,
-                Color.rgb(242, 242, 242), dp(20)), null, null, null);
-        floatingPreview.setCompoundDrawablePadding(dp(8));
-        LinearLayout.LayoutParams previewLp =
-                new LinearLayout.LayoutParams(-1, dp(52));
-        previewLp.setMargins(0, dp(12), 0, dp(4));
-        floatingPreview.setLayoutParams(previewLp);
 
         // ---- Menu: Profil / Agent / Terminal / Log (ikon + label) ----
         LinearLayout tabBar = new LinearLayout(activity);
@@ -250,7 +198,6 @@ public final class BridgeDashboard {
             tab.setPadding(dp(4), dp(18), dp(4), 0);
             root.addView(tab);
         }
-        tabAgent.addView(floatingPreview, 0);
         // Sedang jalan: langsung Agent (kode pairing di sana).
         // Belum mulai: Profil, panel tetap sederhana.
         selectTab.accept(bridge.isRunning() ? 1 : 0);
@@ -324,8 +271,8 @@ public final class BridgeDashboard {
         tabAgent.addView(agentsTitle);
         TextView agentsNote = text(
                 "Tiap agent pairing sendiri, bisa dicabut satu-satu. "
-                        + "Maks 4 agent kerja bersamaan, tiap agent layar "
-                        + "sendiri; agent kelima antre.",
+                        + "Agent kerja lewat terminal daemon, Termux "
+                        + "asli, dan workspace terkontrol.",
                 12, Color.rgb(170, 170, 170), false);
         agentsNote.setLineSpacing(dp(2), 1f);
         agentsNote.setPadding(0, 0, 0, dp(8));
@@ -361,78 +308,6 @@ public final class BridgeDashboard {
                 new LinearLayout.LayoutParams(0, dp(52), 1));
         agentsCard.addView(agentsRow);
         tabAgent.addView(agentsCard);
-
-        // ---- Empat layar agent: status + melayang + STOP per layar ----
-        TextView queueTitle = text("Empat Layar Agent", 17, Color.WHITE, true);
-        queueTitle.setPadding(0, dp(16), 0, dp(2));
-        tabAgent.addView(queueTitle);
-        TextView queueNote = text(
-                "Tiap agent layar sendiri, tidak berebutan. Layar dibuat "
-                        + "saat agent mulai kerja, dilepas saat idle lama "
-                        + "atau STOP layarnya.",
-                12, Color.rgb(170, 170, 170), false);
-        queueNote.setLineSpacing(dp(2), 1f);
-        queueNote.setPadding(0, 0, 0, dp(8));
-        tabAgent.addView(queueNote);
-        LinearLayout queueCard = card(Color.rgb(31, 31, 31), Color.rgb(64, 64, 64));
-        displaysList = new LinearLayout(activity);
-        displaysList.setOrientation(LinearLayout.VERTICAL);
-        queueCard.addView(displaysList);
-        queueStatus = text("", 12, Color.rgb(170, 170, 170), false);
-        queueStatus.setLineSpacing(dp(2), 1f);
-        queueStatus.setPadding(0, dp(8), 0, 0);
-        queueCard.addView(queueStatus);
-        forceReleaseButton = button("Bebaskan Semua Layar", v -> {
-            bridge.forceReleaseScreenLock();
-            Toast.makeText(activity, "Semua layar dibebaskan, bridge tetap jalan",
-                    Toast.LENGTH_SHORT).show();
-            handler.postDelayed(this::refresh, 600);
-        });
-        LinearLayout queueRow = new LinearLayout(activity);
-        queueRow.setOrientation(LinearLayout.HORIZONTAL);
-        queueRow.setPadding(0, dp(10), 0, 0);
-        queueRow.addView(forceReleaseButton,
-                new LinearLayout.LayoutParams(0, dp(52), 1));
-        queueCard.addView(queueRow);
-        tabAgent.addView(queueCard);
-
-        // ---- Aksesibilitas: mata + jari akurat khusus layar kedua ----
-        TextView a11yTitle = text("Aksesibilitas (kontrol akurat)", 17, Color.WHITE, true);
-        a11yTitle.setPadding(0, dp(16), 0, dp(2));
-        tabAgent.addView(a11yTitle);
-        TextView a11yNote = text(
-                "Muse membaca tombol dan tap persis di layar kedua. "
-                        + "Layar utamamu tidak dibaca. STOP langsung mematikan.",
-                12, Color.rgb(170, 170, 170), false);
-        a11yNote.setLineSpacing(dp(2), 1f);
-        a11yNote.setPadding(0, 0, 0, dp(8));
-        tabAgent.addView(a11yNote);
-        LinearLayout a11yCard = card(Color.rgb(31, 31, 31), Color.rgb(64, 64, 64));
-        accessibilityStatus = text("Aksesibilitas: memeriksa…", 14, Color.WHITE, false);
-        accessibilityStatus.setLineSpacing(dp(2), 1f);
-        a11yCard.addView(accessibilityStatus);
-        accessibilityButton = bigButton("Aktifkan Aksesibilitas",
-                Color.rgb(38, 128, 82), Color.WHITE, MuseIcons.AGENT);
-        accessibilityButton.setOnClickListener(v -> {
-            try {
-                android.content.Intent intent = new android.content.Intent(
-                        android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS);
-                intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
-                activity.startActivity(intent);
-                Toast.makeText(activity,
-                        "Cari \"Muse Manager\" lalu nyalakan, terus kembali ke sini",
-                        Toast.LENGTH_LONG).show();
-            } catch (Exception e) {
-                Toast.makeText(activity,
-                        "Buka Pengaturan > Aksesibilitas > Muse Manager, lalu nyalakan",
-                        Toast.LENGTH_LONG).show();
-            }
-        });
-        LinearLayout.LayoutParams a11yBtnLp =
-                new LinearLayout.LayoutParams(-1, dp(56));
-        a11yBtnLp.setMargins(0, dp(10), 0, 0);
-        a11yCard.addView(accessibilityButton, a11yBtnLp);
-        tabAgent.addView(a11yCard);
 
         // Kotak update sendiri: muncul hanya bila APK update terverifikasi menunggu.
         updateBox = card(Color.rgb(27, 38, 32), Color.rgb(74, 178, 124));
@@ -588,7 +463,7 @@ public final class BridgeDashboard {
         }), new LinearLayout.LayoutParams(0, dp(52), 1));
         mcpSshCard.addView(tunnelRow);
         TextView chatgptNote = text(
-                "ChatGPT: OAuth + tools terbatas (tanpa stop/SSH). "
+                "ChatGPT: OAuth + tools terminal/Termux/workspace terbatas (tanpa stop/SSH). "
                 + "URL stabil gratis Tailscale Funnel, setup sekali "
                 + "di instruksi tersalin.",
                 12, Color.rgb(170, 170, 170), false);
@@ -785,120 +660,6 @@ public final class BridgeDashboard {
         return outer;
     }
 
-    /** Baris empat layar: nomor, pemilik, aplikasi, aktif/kosong,
-     *  tombol Lihat melayang + STOP per layar. Dibangun ulang hanya
-     *  bila tanda tangannya berubah supaya scroll tetap ringan. */
-    private void renderDisplays(org.json.JSONArray displays) {
-        if (displaysList == null || displays == null) return;
-        StringBuilder sig = new StringBuilder();
-        for (int i = 0; i < displays.length(); i++) {
-            JSONObject d = displays.optJSONObject(i);
-            if (d == null) continue;
-            sig.append(d.optInt("slot")).append(':')
-                    .append(d.optString("agent")).append(':')
-                    .append(d.optString("stateLabel")).append(':')
-                    .append(d.optString("app")).append(':')
-                    .append(d.optInt("displayId")).append(':')
-                    .append(d.optBoolean("previewFloating")).append(';');
-        }
-        String signature = sig.toString();
-        if (signature.equals(displaysSignature)) return;
-        displaysSignature = signature;
-        displaysList.removeAllViews();
-        for (int i = 0; i < displays.length(); i++) {
-            JSONObject d = displays.optJSONObject(i);
-            if (d == null) continue;
-            final int slot = d.optInt("slot", i + 1);
-            String agent = d.optString("agent", "");
-            String state = d.optString("stateLabel", "kosong");
-            String app = d.optString("app", "");
-            boolean active = d.optBoolean("active");
-            LinearLayout row = new LinearLayout(activity);
-            row.setOrientation(LinearLayout.VERTICAL);
-            row.setPadding(0, dp(8), 0, dp(8));
-            if (i > 0) {
-                View divider = new View(activity);
-                divider.setBackgroundColor(Color.rgb(64, 64, 64));
-                row.addView(divider, new LinearLayout.LayoutParams(-1, dp(1)));
-            }
-            LinearLayout head = new LinearLayout(activity);
-            head.setOrientation(LinearLayout.HORIZONTAL);
-            head.setGravity(Gravity.CENTER_VERTICAL);
-            ImageView icon = new ImageView(activity);
-            icon.setImageDrawable(MuseIcons.icon(MuseIcons.RUANG,
-                    active ? Color.rgb(150, 230, 175)
-                            : Color.rgb(150, 150, 150), dp(24)));
-            LinearLayout.LayoutParams iconLp =
-                    new LinearLayout.LayoutParams(dp(30), dp(30));
-            iconLp.setMargins(0, 0, dp(10), 0);
-            head.addView(icon, iconLp);
-            String title = "Layar " + slot
-                    + (agent.isEmpty() ? "" : " · " + agent);
-            String detail = "kosong".equals(state) ? "Kosong"
-                    : ("aktif".equals(state) ? "Aktif" : "Dipesan")
-                            + (app.isEmpty() ? "" : " · " + app)
-                            + (active ? " · ID " + d.optInt("displayId") : "");
-            LinearLayout texts = new LinearLayout(activity);
-            texts.setOrientation(LinearLayout.VERTICAL);
-            texts.addView(text(title, 15, Color.WHITE, true));
-            texts.addView(text(detail, 12, Color.rgb(190, 190, 190), false));
-            head.addView(texts, new LinearLayout.LayoutParams(0, -2, 1));
-            row.addView(head);
-            LinearLayout actions = new LinearLayout(activity);
-            actions.setOrientation(LinearLayout.HORIZONTAL);
-            actions.setPadding(0, dp(8), 0, 0);
-            Button lihat = button(d.optBoolean("previewFloating")
-                    ? "Tutup melayang" : "Lihat melayang", v -> {
-                if (!bridge.isRunning()) {
-                    Toast.makeText(activity, "Tap Mulai Kerja dulu",
-                            Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                if (BridgeFloatingPreview.isShowing(slot)) {
-                    BridgeFloatingPreview.hideSlot(slot);
-                    displaysSignature = "";
-                    refresh();
-                    return;
-                }
-                SecondaryDisplayManager manager =
-                        bridge.displays().managerForSlotPanel(slot);
-                if (manager == null || !manager.isActive()) {
-                    Toast.makeText(activity, "Layar " + slot
-                            + " kosong; dibuat saat agent kerja",
-                            Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                // Panel disembunyikan dulu: kotak melayang tidak
-                // menutupi panel, panel tidak tampil di dalamnya.
-                // Kotak layar lain yang sudah terbuka tetap terbuka.
-                detach();
-                if (onHide != null) onHide.run();
-                BridgeFloatingPreview.showSlot(activity, slot);
-            });
-            lihat.setCompoundDrawables(MuseIcons.icon(MuseIcons.RUANG,
-                    Color.rgb(242, 242, 242), dp(18)), null, null, null);
-            lihat.setCompoundDrawablePadding(dp(6));
-            actions.addView(lihat, new LinearLayout.LayoutParams(0, dp(48), 1));
-            Button stop = button("STOP layar", v -> {
-                bridge.stopDisplaySlot(slot);
-                Toast.makeText(activity, "Layar " + slot
-                        + " berhenti; layar lain tetap jalan",
-                        Toast.LENGTH_SHORT).show();
-                displaysSignature = "";
-                handler.postDelayed(this::refresh, 600);
-            });
-            GradientDrawable stopBg = new GradientDrawable();
-            stopBg.setColor(Color.rgb(176, 42, 36));
-            stopBg.setCornerRadius(dp(12));
-            stop.setBackground(stopBg);
-            stop.setTextColor(Color.WHITE);
-            stop.setEnabled(active || !agent.isEmpty());
-            actions.addView(stop, new LinearLayout.LayoutParams(0, dp(48), 1));
-            row.addView(actions);
-            displaysList.addView(row);
-        }
-    }
-
     private void renderAgents(org.json.JSONArray agents) {
         if (agentsList == null) return;
         StringBuilder sig = new StringBuilder();
@@ -970,7 +731,7 @@ public final class BridgeDashboard {
         String host = hosts.isEmpty() ? "<IP-Tailscale-HP>" : hosts.get(0);
         StringBuilder sb = new StringBuilder();
         sb.append("Kamu terhubung ke Ruang Kerja Muse Manager di HP saya ")
-          .append("(layar kedua terisolasi, layar utama tidak boleh diganggu).\n\n");
+          .append("(terminal daemon UID 2000 + Termux asli + workspace).\n\n");
         sb.append("Host: ").append(host).append("\n");
         sb.append("Port: ").append(AndroidControlBridge.PORT)
           .append(" (HTTPS, sertifikat self-signed)\n");
@@ -996,48 +757,45 @@ public final class BridgeDashboard {
           .append("privat, jangan tampilkan di chat/log, pakai sebagai header ")
           .append("Authorization: Bearer <token> di semua request berikutnya.\n\n");
         sb.append("Perintah (semua wajib Bearer token):\n");
-        sb.append("- GET /v1/status — status bridge, layar kedua, daftar agent\n");
+        sb.append("- GET /v1/status — status bridge, daemon, daftar agent\n");
         sb.append("- GET /v1/apps — daftar aplikasi launcher (nama + package)\n");
-        sb.append("- POST /v1/lock — layar kamu sendiri langsung dibuat, TANPA antre selama agent bersamaan <=4 (maks 4 agent; ")
-          .append("agent kelima antre FIFO, ulangi berkala sampai locked=true). Pilihan slot eksplisit: POST /v1/lock {slot:3} atau {slot:4} dihormati; slot terisi agent lain = antre/conflict, tidak direbut dan tidak diam-diam dapat layar lain. ")
-          .append("Balasan berisi slot + displayId layar kamu. ")
-          .append("POST /v1/unlock / display/stop melepas layar kamu saja. ")
-          .append("Diam 10 menit layar lepas otomatis.\n");
-        sb.append("- POST /v1/launch {\"package\":\"com.contoh.app\"} ")
-          .append("— buka aplikasi di layar kamu saja\n");
-        sb.append("- GET /v1/screen.jpg — tangkapan layar kamu buat dilihat\n");
-        sb.append("- GET /v1/ui — teks/tombol layar kamu + posisi ")
-          .append("(aksesibilitas bila aktif)\n");
-        sb.append("- POST /v1/tap-text {\"text\":\"Musik\"} — tap tombol ")
-          .append("berdasarkan teks persis di layar kamu (aksesibilitas); ")
-          .append("lebih akurat daripada koordinat\n");
-        sb.append("- GET /v1/accessibility — status izin aksesibilitas\n");
-        sb.append("- POST /v1/input {\"type\":\"tap\",\"displayId\":<dari status>,")
-          .append("\"x\":360,\"y\":640} — tap/swipe/key/ketik layar kedua\n");
         sb.append("- GET /v1/ram — RAM + proses teratas\n");
         sb.append("- POST /v1/terminal {\"command\":\"id\"} ")
-          .append("— shell daemon ADB uid 2000; perintah destruktif ditolak ")
-          .append("tanpa konfirmasi saya\n");
-        sb.append("- TERMUX TERINTEGRASI (jangan install Termux terpisah!): ")
-          .append("POST /v1/terminal {\"shell\":\"termux\",\"command\":")
-          .append("\"bash -c 'pwd; ls ~/storage/shared/Download'\"} — bash ")
-          .append("PRoot Muse Manager, home /data/data/com.termux/files/home, ")
-          .append("~/storage/shared = /sdcard, pkg/apt tersedia. Cek dulu ")
-          .append("GET /v1/termux/status; belum aktif -> POST ")
-          .append("/v1/termux/install (bootstrap resmi di dalam Muse ")
-          .append("Manager), BUKAN install aplikasi Termux sendiri. ")
-          .append("Jangan ubah appop/izin storage Muse Manager, itu ")
-          .append("mematikan proses bridge.\n");
-        sb.append("- POST /v1/stop — hentikan bridge + semua layar (darurat)\n");
+          .append("— shell daemon ADB UID 2000 (sistem: pm/am/settings, ")
+          .append("force-stop); perintah destruktif ditolak tanpa ")
+          .append("konfirmasi saya. BUKAN buat Python/Git/pkg/build.\n");
+        sb.append("- TERMUX ASLI TERINTEGRASI (jangan install Termux ")
+          .append("terpisah!): tool MCP termux_run / termux_run_async ")
+          .append("(pantau termux_job_status, berhenti termux_job_stop) ")
+          .append("— bash Termux asli di dalam Muse Manager, ")
+          .append("Python/Git/pkg/apt tersedia di sana. Cek dulu ")
+          .append("termux_status; belum aktif -> termux_install ")
+          .append("(bootstrap resmi di dalam Muse Manager), BUKAN ")
+          .append("install aplikasi Termux sendiri. Jangan ubah ")
+          .append("appop/izin storage Muse Manager, itu mematikan ")
+          .append("proses bridge.\n");
+        sb.append("- WORKSPACE terkontrol buat bangun aplikasi: ")
+          .append("workspace_status dulu, lalu workspace_list/read/")
+          .append("write/mkdir/delete, workspace_toolchain_install ")
+          .append("sekali, build panjang workspace_run_async + pantau ")
+          .append("workspace_job_status (workspace_job_stop buat ")
+          .append("berhenti), hasil workspace_install_apk ke user 0.\n");
+        sb.append("- force_stop {\"package\":\"...\"} — hentikan ")
+          .append("aplikasi berat lewat daemon UID 2000.\n");
+        sb.append("- POST /v1/stop — hentikan bridge (darurat)\n");
         sb.append("- MCP: POST /mcp JSON-RPC (initialize/tools/list/")
           .append("tools/call), header Bearer token yang sama. ")
-          .append("Tools sama seperti perintah di atas.\n");
+          .append("Tools: status, apps, ram, terminal, force_stop, ")
+          .append("termux_status, termux_install, termux_run, ")
+          .append("termux_run_async, termux_job_status, termux_job_stop, ")
+          .append("workspace_*, ssh_status, ssh_start, ssh_stop, stop.\n");
         sb.append("- SSH Termux terintegrasi Muse Manager (bukan Termux ")
           .append("terpisah): GET /v1/ssh/status, POST /v1/ssh/start, ")
           .append("POST /v1/ssh/authorized-key {\"publicKey\":\"ssh-ed25519 …\"} ")
           .append("— port 8022 Tailscale saja, kunci saja.\n\n");
-        sb.append("Aturan: hanya layar kamu, jangan pernah input ke layar ")
-          .append("utama, jangan tap koordinat buta (lihat screen.jpg dulu), ")
+        sb.append("Aturan: terminal daemon UID 2000 hanya buat urusan ")
+          .append("sistem; Python/Git/pkg/build lewat termux_run atau ")
+          .append("workspace_*. Perintah destruktif butuh konfirmasi saya, ")
           .append("dan berhenti bila saya bilang STOP.");
         return sb.toString();
     }
@@ -1076,15 +834,19 @@ public final class BridgeDashboard {
           .append("Authorization: Bearer <token hasil pairing> ")
           .append("(token jangan ditampilkan di chat/log).\n");
         sb.append("3. initialize -> tools/list -> tools/call. Tools: ")
-          .append("status, apps, ram, lock, unlock, launch, look, ")
-          .append("look_full, tree, ui, windows, accessibility, ")
-          .append("tap_text, input, node, set_text, scroll, wait_for, ")
-          .append("nav, ocr, terminal, termux_status, termux_install, ")
-          .append("ssh_status, ssh_start, ssh_stop, display_start, ")
-          .append("display_stop, stop.\n\n");
-        sb.append("Aturan: hanya layar kamu, lock opsional, perintah layar langsung membuat layarmu sendiri; ")
-          .append("launch/input/tap_text, lihat look/tree dulu, "
-          + "perintah terminal destruktif butuh konfirmasi saya.");
+          .append("status, apps, ram, terminal (daemon UID 2000), ")
+          .append("force_stop, termux_status, termux_install, ")
+          .append("termux_run, termux_run_async, termux_job_status, ")
+          .append("termux_job_stop, workspace_status, workspace_list, ")
+          .append("workspace_read, workspace_write, workspace_mkdir, ")
+          .append("workspace_delete, workspace_run, workspace_run_async, ")
+          .append("workspace_toolchain_install, workspace_job_status, ")
+          .append("workspace_job_stop, workspace_install_apk, ")
+          .append("ssh_status, ssh_start, ssh_stop, stop.\n\n");
+        sb.append("Aturan: terminal daemon UID 2000 buat urusan sistem; ")
+          .append("Termux asli (termux_run: Python/Git/pkg) dan ")
+          .append("workspace_* buat coding/build. Perintah destruktif ")
+          .append("butuh konfirmasi saya.");
         return sb.toString();
     }
 
@@ -1102,7 +864,7 @@ public final class BridgeDashboard {
         sb.append("ChatGPT tidak bisa masuk jaringan Tailscale privat ")
           .append("dan tidak bisa kirim API key, jadi jalurnya: ")
           .append("tunnel HTTPS gratis -> HP ini -> OAuth kode pairing ")
-          .append("-> tools terbatas (layar kedua + Termux, tanpa ")
+          .append("-> tools terbatas (terminal daemon + Termux asli + workspace, tanpa ")
           .append("stop bridge/SSH/install).\n\n");
         sb.append("LANGKAH 1 \u2014 Nyalakan tunnel URL STABIL gratis:\n");
         sb.append("Jalur utama Tailscale Funnel: URL ")
@@ -1173,14 +935,16 @@ public final class BridgeDashboard {
           .append("'Hubungkan ChatGPT' yang dibuka ChatGPT (5 menit). ")
           .append("Jangan kirim kode itu ke chat mana pun.\n\n");
         sb.append("Sesudah terhubung ChatGPT jadi agent 'ChatGPT' ")
-          .append("sendiri: layar kedua sendiri, bisa cabut kapan saja ")
+          .append("sendiri, bisa cabut kapan saja ")
           .append("di tab Agent. Token refresh otomatis, tidak perlu ")
           .append("pairing ulang kecuali dicabut.\n");
-        sb.append("Aturan buat ChatGPT: layar utama jangan diganggu, ")
-          .append("lihat look/tree dulu jangan tap buta, teks dirangkai ")
-          .append("lalu set_text, terminal hanya Termux terintegrasi ")
-          .append("(jangan install Termux terpisah), perintah destruktif ")
-          .append("ditolak.");
+        sb.append("Aturan buat ChatGPT: terminal = shell daemon ")
+          .append("UID 2000 buat urusan sistem/force_stop; coding, ")
+          .append("Python/Git/pkg dan build lewat termux_run (Termux ")
+          .append("asli terintegrasi, jangan install Termux terpisah) ")
+          .append("atau workspace_* (workspace_status dulu, ")
+          .append("workspace_toolchain_install sekali, build panjang ")
+          .append("workspace_run_async). Perintah destruktif ditolak.");
         return sb.toString();
     }
 
@@ -1446,18 +1210,12 @@ public final class BridgeDashboard {
             out.put("port", AndroidControlBridge.PORT);
             out.put("paired", bridge.agentCount() > 0);
             out.put("agents", bridge.agentsJson());
-            out.put("screenLock", bridge.displays().screenLockJson(null));
-            out.put("displays", bridge.displays().displaysJson(null));
-            out.put("activeDisplays", bridge.displays().activeCount());
             out.put("bootNote", bridge.bootNote());
             out.put("lastError", bridge.lastError());
             out.put("tlsError", bridge.tlsError());
             out.put("daemonState", bridge.daemon().state());
             out.put("pairingActive", bridge.pairingRemainingMs() > 0);
-            if (detail) out.put("daemon", bridge.displays().daemonStatus());
-            out.put("secondaryDisplay", bridge.displays().status());
-            out.put("accessibility",
-                    BridgeAccessibilityService.statusJson(activity));
+            if (detail) out.put("daemon", bridge.daemon().statusJson());
         } catch (Exception ignored) {}
         return out;
     }
@@ -1499,12 +1257,9 @@ public final class BridgeDashboard {
             boolean detailTerbuka = advancedBox != null
                     && advancedBox.getVisibility() == View.VISIBLE;
             JSONObject s = cachedStatus != null ? cachedStatus : dashboardStatus(detailTerbuka);
-            JSONObject display = s.optJSONObject("secondaryDisplay");
             JSONObject daemon = s.optJSONObject("daemon");
             boolean running = s.optBoolean("bridgeRunning");
-            boolean displayActive = display != null && display.optBoolean("active");
             String bootNote = s.optString("bootNote", "");
-            int activeDisplays = s.optInt("activeDisplays");
             if (!running && startPreparing) {
                 long sec = startStartedAt == 0 ? 0
                         : Math.max(0, (System.currentTimeMillis() - startStartedAt) / 1000);
@@ -1520,18 +1275,12 @@ public final class BridgeDashboard {
                 setTextIfChanged(bigStatus, "Gagal mulai");
                 setTextIfChanged(detailStatus, "Sebab: " + s.optString("lastError")
                         + "\nTap Mulai Kerja lagi. Log lengkap di menu Log.");
-            } else if (running && activeDisplays > 0) {
-                setTextIfChanged(bigStatus, "Sedang kerja");
-                setTextIfChanged(detailStatus, bootNote.isEmpty()
-                        ? activeDisplays + " layar agent aktif (maks 4). "
-                                + "Tutup panel lewat tombol Tutup pojok kanan atas; "
-                                + "layar utama bebas dipakai."
-                        : bootNote);
             } else if (running) {
                 setTextIfChanged(bigStatus, "Siap");
                 setTextIfChanged(detailStatus, !bootNote.isEmpty() ? bootNote
-                        : "Bridge jalan. Layar dibuat saat agent mulai "
-                                + "kerja, maks 4 layar. daemon ADB: "
+                        : "Bridge jalan. Agent kerja lewat terminal "
+                                + "daemon, Termux asli, dan workspace. "
+                                + "daemon ADB: "
                                 + s.optString("daemonState", "-"));
             } else {
                 setTextIfChanged(bigStatus, "Belum mulai");
@@ -1554,44 +1303,6 @@ public final class BridgeDashboard {
                 }
             }
             if (currentTab == 1) renderAgents(s.optJSONArray("agents"));
-            if (accessibilityStatus != null) {
-                JSONObject a11y = s.optJSONObject("accessibility");
-                boolean ready = a11y != null && a11y.optBoolean("ready");
-                boolean sys = a11y != null && a11y.optBoolean("systemEnabled");
-                setTextIfChanged(accessibilityStatus, ready
-                        ? "● Aksesibilitas siap — Muse membaca tombol dan tap "
-                                + "berdasarkan teks di layar kedua."
-                        : "Aksesibilitas: " + (a11y == null ? "belum diketahui"
-                                : a11y.optString("note", "belum aktif")));
-                if (accessibilityButton != null) {
-                    setTextIfChanged(accessibilityButton, sys
-                            ? "Buka Pengaturan Aksesibilitas"
-                            : "Aktifkan Aksesibilitas");
-                }
-            }
-            if (queueStatus != null) {
-                renderDisplays(s.optJSONArray("displays"));
-                JSONObject lock = s.optJSONObject("screenLock");
-                org.json.JSONArray queue = lock == null ? null
-                        : lock.optJSONArray("queue");
-                StringBuilder queueText = new StringBuilder();
-                if (queue != null && queue.length() > 0) {
-                    queueText.append("Antre layar: ");
-                    for (int i = 0; i < queue.length(); i++) {
-                        JSONObject q = queue.optJSONObject(i);
-                        if (i > 0) queueText.append(", ");
-                        queueText.append(q == null ? "?"
-                                : q.optString("agent", "?"));
-                    }
-                }
-                setTextIfChanged(queueStatus, queueText.toString());
-                setVisIfChanged(queueStatus, queueText.length() > 0
-                        ? View.VISIBLE : View.GONE);
-                if (forceReleaseButton != null) {
-                    forceReleaseButton.setEnabled(activeDisplays > 0
-                            || (queue != null && queue.length() > 0));
-                }
-            }
             String pairCode = bridge.pairingCode();
             boolean codeActive = running && s.optBoolean("pairingActive")
                     && pairCode != null && !pairCode.isEmpty();
@@ -1616,15 +1327,6 @@ public final class BridgeDashboard {
             sb.append("Bridge: ").append(running ? "aktif https port " + s.optInt("port") : "mati")
                     .append(" · pairing: ").append(s.optBoolean("paired") ? "otomatis terhubung" : "belum")
                     .append('\n');
-            sb.append(bridge.displays().summary()).append('\n');
-            if (display != null && displayActive) {
-                sb.append("Layar utama agent: ID ")
-                        .append(display.optInt("displayId"))
-                        .append(display.optBoolean("viaDaemon")
-                                ? " · via daemon ADB (bisa buka aplikasi lain)"
-                                : " · privat fallback (belum bisa buka aplikasi lain)")
-                        .append('\n');
-            }
             sb.append("Sumber TLS: ").append(bridge.tlsSource())
               .append(" · agent persisten: ").append(bridge.agentCount());
             if (!bridge.tlsError().isEmpty()) {
@@ -1890,6 +1592,7 @@ public final class BridgeDashboard {
     }
 
     private int dp(int value) {
-        return Math.round(value * activity.getResources().getDisplayMetrics().density);
+        return Math.round(value * activity.getResources()
+                .getConfiguration().densityDpi / 160f);
     }
 }

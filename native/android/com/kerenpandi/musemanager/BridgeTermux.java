@@ -96,6 +96,31 @@ public final class BridgeTermux {
             out.put("downloadBytes", BOOTSTRAP_SIZE);
             out.put("diskBytes", cachedDiskBytes(ctx));
             out.put("prootBundled", prootFile(ctx).isFile());
+            // Tool yang benar-benar ada di usr/bin (cek entri tanpa
+            // mengikuti symlink guest) supaya ChatGPT tidak menebak
+            // Python/Git/pkg dari terminal daemon UID 2000.
+            JSONObject tools = new JSONObject();
+            for (String name : new String[]{"bash", "pkg", "apt",
+                    "python3", "pip3", "git", "java", "javac", "curl",
+                    "wget", "zip", "unzip"}) {
+                tools.put(name, Files.exists(new File(usrDir(ctx),
+                        "bin/" + name).toPath(),
+                        java.nio.file.LinkOption.NOFOLLOW_LINKS));
+            }
+            out.put("tools", tools);
+            out.put("guestHome", GUEST_HOME);
+            out.put("prefix", PREFIX);
+            out.put("sdcardBound", true);
+            out.put("job", termuxJobJson(currentTermuxJob != null
+                    && currentTermuxJob.process != null
+                    && currentTermuxJob.process.isAlive()
+                    ? currentTermuxJob : lastTermuxJob));
+            out.put("note", "Termux terintegrasi asli (bash PRoot, "
+                    + "bukan terminal daemon UID 2000). Perintah "
+                    + "Python/Git/pkg/pip jalan lewat tool termux_run "
+                    + "(singkat) atau termux_run_async (pkg install / "
+                    + "build panjang, pantau termux_job_status). "
+                    + "Bangun aplikasi pakai workspace_* terisolasi.");
         } catch (Exception ignored) {}
         return out;
     }
@@ -353,6 +378,10 @@ public final class BridgeTermux {
             String[] dirs = {
                 "cache/apt/archives/partial",
                 "cache/apt/lists/partial",
+                // Guest melihat Dir::Cache /data/data/com.termux/cache/apt
+                // di rootfs PRoot (= folder termux ini), bukan cache/ host.
+                "data/data/com.termux/cache/apt/archives/partial",
+                "data/data/com.termux/cache/apt/lists/partial",
                 "usr/var/cache/apt/archives/partial",
                 "usr/var/lib/apt/lists/partial",
                 "usr/var/log/apt",
@@ -366,6 +395,37 @@ public final class BridgeTermux {
                 f.setWritable(true, false);
                 f.setExecutable(true, false);
             }
+            // Mirror default packages-cf.termux.dev tidak terjangkau di
+            // jaringan pengguna (pkg: "None of the mirrors are
+            // accessible") padahal packages.termux.dev jalan. Kunci
+            // chosen_mirrors ke host resmi itu bila belum dipilih /
+            // masih menunjuk cf, supaya pkg install ChatGPT tidak mentok.
+            try {
+                File chosen = new File(root,
+                        "usr/etc/termux/chosen_mirrors");
+                String current = "";
+                if (chosen.isFile() && !Files.isSymbolicLink(
+                        chosen.toPath())) {
+                    current = new String(Files.readAllBytes(
+                            chosen.toPath()), StandardCharsets.UTF_8);
+                }
+                if (current.isEmpty()
+                        || current.contains("packages-cf.termux.dev")) {
+                    chosen.getParentFile().mkdirs();
+                    Files.deleteIfExists(chosen.toPath());
+                    try (FileOutputStream fos =
+                            new FileOutputStream(chosen)) {
+                        fos.write(("WEIGHT=10\n"
+                                + "MAIN=\"https://packages.termux.dev"
+                                + "/apt/termux-main\"\n"
+                                + "ROOT=\"https://packages.termux.dev"
+                                + "/apt/termux-root\"\n"
+                                + "X11=\"https://packages.termux.dev"
+                                + "/apt/termux-x11\"\n")
+                                .getBytes(StandardCharsets.UTF_8));
+                    }
+                }
+            } catch (Exception ignored) {}
         } catch (Exception ignored) {}
     }
 
@@ -622,6 +682,210 @@ public final class BridgeTermux {
             } catch (Exception ignored) {}
             return out;
         }
+    }
+
+
+    // ---- Job latar Termux asli (pkg install / build panjang) ----
+    // HOME guest = home Termux persisten, /sdcard di-bind. Satu job
+    // sekaligus supaya pkg/apt tidak bentrok lock di HP RAM kecil.
+    private static TermuxJob currentTermuxJob;
+    private static TermuxJob lastTermuxJob;
+
+    private static final class TermuxJob {
+        String id; String label; File logFile; Process process;
+        long startedAt; long finishedAt; int exitCode = -1;
+        boolean timedOut; boolean stopped; int timeoutSec;
+    }
+
+    private static JSONObject termuxJobJson(TermuxJob job) throws Exception {
+        if (job == null) return new JSONObject().put("state", "none");
+        boolean running = job.process != null && job.process.isAlive();
+        return new JSONObject()
+                .put("id", job.id).put("label", job.label)
+                .put("state", running ? "running" : job.timedOut ? "timeout"
+                        : job.stopped ? "stopped" : "finished")
+                .put("running", running)
+                .put("exitCode", running ? -1 : job.exitCode)
+                .put("timedOut", job.timedOut)
+                .put("startedAt", job.startedAt)
+                .put("finishedAt", job.finishedAt)
+                .put("timeoutSec", job.timeoutSec);
+    }
+
+    private static TermuxJob findTermuxJob(String id) {
+        if (id == null || id.trim().isEmpty()) {
+            return currentTermuxJob != null ? currentTermuxJob
+                    : lastTermuxJob;
+        }
+        if (currentTermuxJob != null && id.equals(currentTermuxJob.id)) {
+            return currentTermuxJob;
+        }
+        if (lastTermuxJob != null && id.equals(lastTermuxJob.id)) {
+            return lastTermuxJob;
+        }
+        return null;
+    }
+
+    public static synchronized JSONObject runAsyncJob(Context ctx,
+            BridgeAuditLogger audit, JSONObject body) {
+        JSONObject out = new JSONObject();
+        try {
+            if (!isInstalled(ctx)) {
+                throw new Exception("Termux terintegrasi belum aktif; "
+                        + "minta pengguna tap Aktifkan Termux di panel");
+            }
+            String command = body == null ? ""
+                    : body.optString("command", "").trim();
+            if (command.isEmpty()) throw new Exception("perintah kosong");
+            if (command.length() > 8000) {
+                throw new Exception("perintah terlalu panjang, maks 8000");
+            }
+            String reason = BridgeTerminal.destructiveReason(command);
+            if (reason != null) {
+                throw new Exception("perintah destruktif ditolak di "
+                        + "termux_run_async: " + reason);
+            }
+            if (currentTermuxJob != null && currentTermuxJob.process != null
+                    && currentTermuxJob.process.isAlive()) {
+                throw new Exception("job Termux lain masih jalan: "
+                        + currentTermuxJob.id + " (" + currentTermuxJob.label
+                        + "); pantau termux_job_status / stop dulu");
+            }
+            int timeout = body == null ? 900 : body.optInt("timeoutSec", 900);
+            timeout = Math.max(30, Math.min(1800, timeout));
+            TermuxJob job = new TermuxJob();
+            job.id = "tjob-" + System.currentTimeMillis();
+            String label = body == null ? "termux"
+                    : body.optString("label", "termux").trim();
+            job.label = label.isEmpty() ? "termux"
+                    : label.substring(0, Math.min(80, label.length()));
+            job.timeoutSec = timeout;
+            job.startedAt = System.currentTimeMillis();
+            File jobsDir = new File(homeDir(ctx), ".muse-jobs");
+            jobsDir.mkdirs();
+            job.logFile = new File(jobsDir, job.id + ".log");
+            // pkg/apt jangan interaktif: konfirmasi otomatis di perintah
+            // pengguna (pkg install -y ...), stdin ditutup guest.
+            job.process = guestProcessBuilder(ctx, command).start();
+            try { job.process.getOutputStream().close(); }
+            catch (Exception ignored) {}
+            currentTermuxJob = job;
+            lastTermuxJob = job;
+            audit.log("termux job mulai " + job.id + " label=" + job.label
+                    + " timeout=" + timeout);
+            final int timeoutFinal = timeout;
+            Thread worker = new Thread(() -> {
+                try (FileOutputStream log =
+                        new FileOutputStream(job.logFile)) {
+                    log.write(("$ " + command + "\n")
+                            .getBytes(StandardCharsets.UTF_8));
+                    log.flush();
+                    Thread reader = new Thread(() -> {
+                        try (BufferedReader br = new BufferedReader(
+                                new InputStreamReader(
+                                        job.process.getInputStream(),
+                                        StandardCharsets.UTF_8))) {
+                            String line;
+                            while ((line = br.readLine()) != null) {
+                                synchronized (log) {
+                                    if (log.getChannel().size()
+                                            < 2L * 1024 * 1024) {
+                                        log.write((line + "\n")
+                                                .getBytes(
+                                                StandardCharsets.UTF_8));
+                                        log.flush();
+                                    }
+                                }
+                            }
+                        } catch (Exception ignored) {}
+                    }, "muse-termux-job-reader");
+                    reader.setDaemon(true);
+                    reader.start();
+                    boolean finished = job.process.waitFor(timeoutFinal,
+                            TimeUnit.SECONDS);
+                    if (!finished) {
+                        job.timedOut = true;
+                        job.process.destroyForcibly();
+                    }
+                    reader.join(2000);
+                    job.exitCode = finished ? job.process.exitValue() : -1;
+                } catch (Exception e) {
+                    job.exitCode = -1;
+                } finally {
+                    job.finishedAt = System.currentTimeMillis();
+                    audit.log("termux job selesai " + job.id + " exit="
+                            + job.exitCode + " timeout=" + job.timedOut
+                            + " stopped=" + job.stopped);
+                }
+            }, "muse-termux-job");
+            worker.setDaemon(true);
+            worker.start();
+            out.put("ok", true).put("shell", "termux")
+                    .put("job", termuxJobJson(job))
+                    .put("note", "Pantau dengan termux_job_status job_id="
+                            + job.id);
+        } catch (Exception e) {
+            try {
+                out.put("ok", false).put("shell", "termux")
+                        .put("error", e.getClass().getSimpleName() + ": "
+                                + e.getMessage());
+            } catch (Exception ignored) {}
+        }
+        return out;
+    }
+
+    public static synchronized JSONObject jobStatus(JSONObject body) {
+        JSONObject out = new JSONObject();
+        try {
+            String id = body == null ? "" : body.optString("job_id",
+                    body.optString("jobId", ""));
+            TermuxJob job = findTermuxJob(id);
+            if (job == null) throw new Exception("job Termux tidak ada: " + id);
+            String tail = "";
+            if (job.logFile != null && job.logFile.isFile()) {
+                byte[] data = Files.readAllBytes(job.logFile.toPath());
+                int from = Math.max(0, data.length - 12000);
+                tail = new String(data, from, data.length - from,
+                        StandardCharsets.UTF_8);
+            }
+            out.put("ok", true).put("job", termuxJobJson(job))
+                    .put("logTail", tail);
+        } catch (Exception e) {
+            try {
+                out.put("ok", false).put("error",
+                        e.getClass().getSimpleName() + ": " + e.getMessage());
+            } catch (Exception ignored) {}
+        }
+        return out;
+    }
+
+    public static synchronized JSONObject jobStop(BridgeAuditLogger audit,
+                                                  JSONObject body) {
+        JSONObject out = new JSONObject();
+        try {
+            String id = body == null ? "" : body.optString("job_id",
+                    body.optString("jobId", ""));
+            TermuxJob job = findTermuxJob(id);
+            if (job == null) throw new Exception("job Termux tidak ada: " + id);
+            boolean running = job.process != null && job.process.isAlive();
+            if (running) {
+                job.stopped = true;
+                job.process.destroy();
+                try {
+                    if (!job.process.waitFor(3, TimeUnit.SECONDS)) {
+                        job.process.destroyForcibly();
+                    }
+                } catch (Exception ignored) {}
+            }
+            audit.log("termux job stop " + job.id + " running=" + running);
+            out.put("ok", true).put("job", termuxJobJson(job));
+        } catch (Exception e) {
+            try {
+                out.put("ok", false).put("error",
+                        e.getClass().getSimpleName() + ": " + e.getMessage());
+            } catch (Exception ignored) {}
+        }
+        return out;
     }
 
     static String sha256(File file) throws Exception {
