@@ -598,6 +598,69 @@ public final class BridgeCommandRouter {
                     return new Response(result.optBoolean("ok") ? 200 : 400,
                             result);
                 }
+                case "POST /v1/chatgpt-workspace/status":
+                    return new Response(200, BridgeChatGptWorkspace
+                            .status(bridge.context(), audit));
+                case "POST /v1/chatgpt-workspace/list":
+                    return new Response(200, BridgeChatGptWorkspace
+                            .list(bridge.context(), body));
+                case "POST /v1/chatgpt-workspace/read":
+                    return new Response(200, BridgeChatGptWorkspace
+                            .read(bridge.context(), body));
+                case "POST /v1/chatgpt-workspace/write": {
+                    JSONObject result = BridgeChatGptWorkspace.write(
+                            bridge.context(), audit, body);
+                    return new Response(result.optBoolean("ok") ? 200 : 400,
+                            result);
+                }
+                case "POST /v1/chatgpt-workspace/mkdir": {
+                    JSONObject result = BridgeChatGptWorkspace.mkdir(
+                            bridge.context(), body);
+                    return new Response(result.optBoolean("ok") ? 200 : 400,
+                            result);
+                }
+                case "POST /v1/chatgpt-workspace/delete": {
+                    JSONObject result = BridgeChatGptWorkspace
+                            .deleteToTrash(bridge.context(), audit, body);
+                    return new Response(result.optBoolean("ok") ? 200 : 400,
+                            result);
+                }
+                case "POST /v1/chatgpt-workspace/run": {
+                    JSONObject result = BridgeChatGptWorkspace.run(
+                            bridge.context(), audit, body);
+                    return new Response(result.optBoolean("ok") ? 200 : 400,
+                            result);
+                }
+                case "POST /v1/chatgpt-workspace/run-async": {
+                    JSONObject result = BridgeChatGptWorkspace.runAsync(
+                            bridge.context(), audit, body);
+                    return new Response(result.optBoolean("ok") ? 200 : 400,
+                            result);
+                }
+                case "POST /v1/chatgpt-workspace/toolchain-install": {
+                    JSONObject result = BridgeChatGptWorkspace
+                            .toolchainInstall(bridge.context(), audit);
+                    return new Response(result.optBoolean("ok") ? 200 : 400,
+                            result);
+                }
+                case "POST /v1/chatgpt-workspace/job-status": {
+                    JSONObject result = BridgeChatGptWorkspace
+                            .jobStatus(bridge.context(), body);
+                    return new Response(result.optBoolean("ok") ? 200 : 400,
+                            result);
+                }
+                case "POST /v1/chatgpt-workspace/job-stop": {
+                    JSONObject result = BridgeChatGptWorkspace
+                            .jobStop(audit, body);
+                    return new Response(result.optBoolean("ok") ? 200 : 400,
+                            result);
+                }
+                case "POST /v1/chatgpt-workspace/install-apk": {
+                    JSONObject result = BridgeChatGptWorkspace.installApk(
+                            bridge.context(), audit, body);
+                    return new Response(result.optBoolean("ok") ? 200 : 400,
+                            result);
+                }
                 case "POST /v1/terminal/stop":
                     return new Response(200,
                             BridgeTerminal.stop(bridge.context(), audit));

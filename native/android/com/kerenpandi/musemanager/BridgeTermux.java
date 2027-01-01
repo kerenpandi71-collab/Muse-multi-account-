@@ -429,6 +429,28 @@ public final class BridgeTermux {
     /** ProcessBuilder bash Termux lewat PRoot, dipakai runGuest + daemon SSH. */
     static ProcessBuilder guestProcessBuilder(Context ctx, String command)
             throws Exception {
+        return guestProcessBuilder(ctx, command, null);
+    }
+
+    /**
+     * Workspace ChatGPT: HOME/workdir adalah folder workspace khusus,
+     * /home dan /tmp guest ditimpa folder itu, dan /sdcard TIDAK
+     * di-bind. Toolchain Termux di PREFIX tetap bisa dipakai buat
+     * build, tetapi file profil/penyimpanan bersama tidak ikut.
+     */
+    static ProcessBuilder workspaceProcessBuilder(Context ctx, File workspace,
+                                                  String command)
+            throws Exception {
+        if (workspace == null) throw new Exception("workspace kosong");
+        workspace.mkdirs();
+        new File(workspace, ".tmp").mkdirs();
+        return guestProcessBuilder(ctx, command, workspace);
+    }
+
+    private static ProcessBuilder guestProcessBuilder(Context ctx,
+                                                      String command,
+                                                      File workspace)
+            throws Exception {
         File proot = prootFile(ctx);
         if (!proot.isFile()) {
             throw new Exception("PRoot bawaan tidak ditemukan di nativeLibraryDir");
@@ -446,13 +468,26 @@ public final class BridgeTermux {
             argv.add("--kill-on-exit");
             argv.add("-r"); argv.add(root.getAbsolutePath());
             argv.add("-b"); argv.add(usrDir(ctx).getAbsolutePath() + ":" + PREFIX);
-            argv.add("-b"); argv.add(homeDir(ctx).getAbsolutePath() + ":" + GUEST_HOME);
+            if (workspace == null) {
+                argv.add("-b");
+                argv.add(homeDir(ctx).getAbsolutePath() + ":" + GUEST_HOME);
+            } else {
+                argv.add("-b");
+                argv.add(workspace.getAbsolutePath() + ":" + GUEST_HOME);
+                argv.add("-b");
+                argv.add(workspace.getAbsolutePath() + ":/home");
+                argv.add("-b");
+                argv.add(new File(workspace, ".tmp").getAbsolutePath()
+                        + ":/tmp");
+            }
             argv.add("-b"); argv.add("/system:/system");
             argv.add("-b"); argv.add("/vendor:/vendor");
             argv.add("-b"); argv.add("/apex:/apex");
             argv.add("-b"); argv.add("/dev:/dev");
             argv.add("-b"); argv.add("/proc:/proc");
-            argv.add("-b"); argv.add("/sdcard:/sdcard");
+            if (workspace == null) {
+                argv.add("-b"); argv.add("/sdcard:/sdcard");
+            }
             if (new File("/linkerconfig/ld.config.txt").isFile()) {
                 argv.add("-b");
                 argv.add("/linkerconfig/ld.config.txt:/linkerconfig/ld.config.txt");
@@ -476,7 +511,8 @@ public final class BridgeTermux {
                     + "/bin/applets:/system/bin");
             pb.environment().put("TERM", "xterm-256color");
             pb.environment().put("LANG", "en_US.UTF-8");
-            pb.environment().put("TMPDIR", PREFIX + "/tmp");
+            pb.environment().put("TMPDIR",
+                    workspace == null ? PREFIX + "/tmp" : "/tmp");
             return pb;
         }
     }

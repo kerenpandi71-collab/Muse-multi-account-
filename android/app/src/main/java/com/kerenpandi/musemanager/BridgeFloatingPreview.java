@@ -24,7 +24,7 @@ import org.json.JSONObject;
  * Posisi awal bertumpuk rapi di pojok kanan (geser turun per slot),
  * tiap kotak bisa digeser lewat header dan di-resize -/+ sendiri.
  * Sentuhan tiap kotak diteruskan hanya ke display layar itu
- * (displayId eksplisit, diskalakan ke 720x1280); di luar kotak layar
+ * (displayId eksplisit, diskalakan ke ukuran layar kedua); di luar kotak layar
  * utama bebas. Tutup (✕) hanya menutup kotak; STOP hanya menghentikan
  * layar itu, layar lain + bridge tetap jalan.
  *
@@ -57,8 +57,8 @@ public final class BridgeFloatingPreview {
     private boolean big;
     private int widthDp = 132;
 
-    /** Target preview melayang: 10 fps per slot. */
-    private static final long REFRESH_MS = 100;
+    /** Pacing preview adaptif: kotak besar/ambil-alih 33ms,
+     *  kotak kecil 80ms; salin frame manager mengikuti visibilitas. */
     /** Scaling bitmap semua kotak di satu thread background bersama:
      *  main thread bebas, 4 kotak tidak berebut CPU. */
     private static final java.util.concurrent.ExecutorService SCALER =
@@ -79,7 +79,7 @@ public final class BridgeFloatingPreview {
         @Override public void run() {
             if (!showing) return;
             refreshFrame();
-            handler.postDelayed(this, REFRESH_MS);
+            handler.postDelayed(this, big ? 33 : 80);
         }
     };
 
@@ -265,6 +265,8 @@ public final class BridgeFloatingPreview {
             fpsShown = -1;
             refreshFrame();
             // Stagger awal: 4 kotak tidak scaling di milidetik sama.
+            SecondaryDisplayManager m = manager();
+            if (m != null) m.setPreviewVisible(true);
             handler.postDelayed(refresher, 25L * slot);
         } catch (Exception e) {
             Toast.makeText(context, "Preview gagal: " + e.getMessage(),
@@ -274,7 +276,8 @@ public final class BridgeFloatingPreview {
     }
 
     private int imageHeight() {
-        return dp(Math.round(widthDp * 1280f / 720f));
+        return dp(Math.round(widthDp * (float) SecondaryDisplayManager.HEIGHT
+                    / SecondaryDisplayManager.WIDTH));
     }
 
     private void resize(int newWidthDp) {
@@ -428,6 +431,8 @@ public final class BridgeFloatingPreview {
     }
 
     private synchronized void hide() {
+        SecondaryDisplayManager m = manager();
+        if (m != null) m.setPreviewVisible(false);
         handler.removeCallbacks(refresher);
         showing = false;
         generation++; // hasil scaling yang telat dibuang + di-recycle

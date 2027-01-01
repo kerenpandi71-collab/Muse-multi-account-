@@ -14,7 +14,6 @@ import android.hardware.display.VirtualDisplay;
 import android.media.Image;
 import android.media.ImageReader;
 import android.os.Handler;
-import android.os.Looper;
 import android.view.Display;
 import java.nio.ByteBuffer;
 import org.json.JSONObject;
@@ -27,9 +26,15 @@ import org.json.JSONObject;
  * butuh layar dan dilepas saat idle lama/STOP per layar/revoke.
  */
 public final class SecondaryDisplayManager {
+    // Geometri mendekati layar fisik Redmi 12C (720x1650, density
+    // 360) supaya aplikasi di layar kedua melihat ukuran/density
+    // seperti HP asli, TETAPI tinggi sengaja tetap di bawah layar
+    // utama: verifikasi tree/dump fail-closed membedakan layar
+    // kedua dari layar utama lewat bounds, geometri 1:1 persis
+    // akan merusak pembeda privasi itu. 720x1440@360 = 320x640dp.
     public static final int WIDTH = 720;
-    public static final int HEIGHT = 1280;
-    public static final int DENSITY_DPI = 320;
+    public static final int HEIGHT = 1440;
+    public static final int DENSITY_DPI = 360;
 
     private final Context context;
     private final BridgeAuditLogger audit;
@@ -37,7 +42,27 @@ public final class SecondaryDisplayManager {
     private volatile String ownerKey = "";
     private volatile String ownerLabel = "";
     private volatile long lastCaptureMs;
-    private final Handler main = new Handler(Looper.getMainLooper());
+    // Capture frame di thread khusus bersama, bukan main thread:
+    // salin bitmap 720x1440 10x/detik di main thread bikin panel
+    // tersendat/ANR saat 4 slot aktif.
+    private static final android.os.HandlerThread CAPTURE_THREAD =
+            new android.os.HandlerThread("muse-vd-capture");
+    static { CAPTURE_THREAD.start(); }
+    private final Handler captureHandler =
+            new Handler(CAPTURE_THREAD.getLooper());
+    // Probe FPS jujur: timestamp frame yang benar-benar diproduksi
+    // display (sebelum throttle salin preview 10fps). Ini FPS
+    // render aplikasi/game di layar kedua, bukan FPS preview.
+    private final java.util.ArrayDeque<Long> frameTimesMs =
+            new java.util.ArrayDeque<>();
+    private volatile long frameCount;
+    private volatile long lastFrameMs;
+    // Pacing adaptif ala codex-go: preview melayang terlihat ->
+    // salin frame 33ms (~30fps); tersembunyi -> 100ms hemat CPU.
+    private volatile boolean previewVisible;
+    public void setPreviewVisible(boolean visible) {
+        previewVisible = visible;
+    }
     private VirtualDisplay virtualDisplay;
     private ImageReader imageReader;
     private volatile Bitmap preview;
@@ -82,9 +107,9 @@ public final class SecondaryDisplayManager {
                 return status().put("alreadyRunning", true);
             }
             releaseLocked();
-            // maxImages=1: hemat RAM (4 layar x buffer 720x1280).
-            // Frame lama dibuang acquireLatestImage, preview tetap jalan.
-            imageReader = ImageReader.newInstance(WIDTH, HEIGHT, PixelFormat.RGBA_8888, 1);
+            // maxImages=2: satu buffer cadangan supaya producer tidak
+            // macet saat consumer menyalin; tetap hemat RAM 4 slot.
+            imageReader = ImageReader.newInstance(WIDTH, HEIGHT, PixelFormat.RGBA_8888, 2);
             // Jalur utama: daemon service daemon ADB (shell) membuat layar kedua publik.
             DaemonHelper daemon = DaemonHelper.get(context, audit);
             // Daemon sedang dihidupkan via ADB: tunggu binder dulu
@@ -102,7 +127,7 @@ public final class SecondaryDisplayManager {
                     imeDiag = daemon.lastCreateDiag();
                     daemonDisplayError = "";
                     lastError = "";
-                    imageReader.setOnImageAvailableListener(reader -> capture(reader), main);
+                    imageReader.setOnImageAvailableListener(reader -> capture(reader), captureHandler);
                     audit.log("layar " + slot + " (" + ownerLabel + ") via daemon ADB id=" + id);
                     return status();
                 }
@@ -114,7 +139,7 @@ public final class SecondaryDisplayManager {
                 daemonDisplayError = "daemon service belum terikat (" + daemon.state()
                         + "); bind/retry otomatis berjalan, layar upgrade sendiri begitu terikat";
             }
-            imageReader.setOnImageAvailableListener(reader -> capture(reader), main);
+            imageReader.setOnImageAvailableListener(reader -> capture(reader), captureHandler);
             DisplayManager dm = (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
             // OWN_CONTENT_ONLY|PRESENTATION: layar kedua isi sendiri, bukan
             // screen-sharing/mirror. Flag PUBLIC memicu izin
@@ -163,12 +188,23 @@ public final class SecondaryDisplayManager {
         try {
             image = reader.acquireLatestImage();
             if (image == null) return;
+            long frameNow = System.currentTimeMillis();
+            synchronized (frameTimesMs) {
+                frameTimesMs.addLast(frameNow);
+                while (frameTimesMs.size() > 240) frameTimesMs.removeFirst();
+                while (!frameTimesMs.isEmpty()
+                        && frameNow - frameTimesMs.peekFirst() > 3000) {
+                    frameTimesMs.removeFirst();
+                }
+            }
+            frameCount++;
+            lastFrameMs = frameNow;
             // Hemat CPU/RAM 4 layar: salin frame maks 10x/detik per
             // layar (preview melayang 10 fps); frame lain cukup dibuang
             // (drain) supaya producer tidak macet. Layar statis tidak
             // menghasilkan frame baru, jadi tidak ada salinan sia-sia.
             long nowMs = System.currentTimeMillis();
-            if (nowMs - lastCaptureMs < 100) return;
+            if (nowMs - lastCaptureMs < (previewVisible ? 33 : 100)) return;
             lastCaptureMs = nowMs;
             Image.Plane plane = image.getPlanes()[0];
             ByteBuffer buffer = plane.getBuffer();
@@ -187,7 +223,7 @@ public final class SecondaryDisplayManager {
                 preview = frame;
                 previewAtMs = System.currentTimeMillis();
                 // Bitmap lama dilepas eksplisit: tanpa ini frame
-                // 720x1280 menumpuk dan OOM (Error, bukan Exception)
+                // frame layar kedua menumpuk dan OOM (Error, bukan Exception)
                 // crash proses aplikasi -> dialog "terus berhenti".
                 if (old != null && old != frame) old.recycle();
             }
@@ -264,12 +300,12 @@ public final class SecondaryDisplayManager {
 
     /**
      * Mata layar kedua: tangkapan frame ImageReader terakhir HANYA dari
-     * display kedua ini (bukan layar utama), diskalakan 540x960.
+     * display kedua ini (bukan layar utama), diskalakan lebar 540.
      * Return null bila layar belum aktif / belum ada frame.
      */
     public byte[] screenBytes(boolean png) { return screenBytes(png, false); }
 
-    /** full=true: resolusi penuh 720x1280 ala Agent-VScreen. */
+    /** full=true: resolusi penuh layar kedua. */
     public byte[] screenBytes(boolean png, boolean full) {
         if (!isActive()) return null;
         synchronized (previewLock) {
@@ -277,7 +313,8 @@ public final class SecondaryDisplayManager {
         if (frame == null || frame.isRecycled()) return null;
         try {
             Bitmap scaled = full ? frame
-                    : Bitmap.createScaledBitmap(frame, 540, 960, true);
+                    : Bitmap.createScaledBitmap(frame, 540,
+                            Math.round(540f * HEIGHT / WIDTH), true);
             java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
             scaled.compress(png ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.JPEG,
                     png ? 100 : 72, out);
@@ -447,6 +484,9 @@ public final class SecondaryDisplayManager {
             preview = null;
         }
         previewAtMs = 0;
+        synchronized (frameTimesMs) { frameTimesMs.clear(); }
+        frameCount = 0;
+        lastFrameMs = 0;
         launchedPackage = "";
         launchVerified = false;
     }
@@ -470,6 +510,24 @@ public final class SecondaryDisplayManager {
                     : ownerLabel.isEmpty() ? "kosong" : "dipesan");
             out.put("displayId", displayId());
             out.put("width", WIDTH).put("height", HEIGHT).put("densityDpi", DENSITY_DPI);
+            // FPS render nyata display (frame diproduksi), terpisah
+            // dari FPS preview melayang yang dibatasi 10fps.
+            double fps = 0;
+            synchronized (frameTimesMs) {
+                if (frameTimesMs.size() > 1) {
+                    long span = frameTimesMs.peekLast()
+                            - frameTimesMs.peekFirst();
+                    if (span > 0) fps = (frameTimesMs.size() - 1)
+                            * 1000.0 / span;
+                }
+            }
+            out.put("frameFps", Math.round(fps * 10) / 10.0);
+            out.put("frameCount", frameCount);
+            out.put("lastFrameAgeMs", lastFrameMs == 0 ? -1
+                    : System.currentTimeMillis() - lastFrameMs);
+            out.put("displayRefreshRate", d == null ? 0
+                    : Math.round(d.getRefreshRate() * 10) / 10.0);
+            out.put("displayFlags", d == null ? -1 : d.getFlags());
             out.put("state", d == null ? "none" : String.valueOf(d.getState()));
             out.put("launchedPackage", launchedPackage);
             out.put("app", launchedPackage);

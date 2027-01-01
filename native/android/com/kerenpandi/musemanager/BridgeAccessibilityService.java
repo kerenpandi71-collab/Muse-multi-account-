@@ -331,9 +331,9 @@ public final class BridgeAccessibilityService extends AccessibilityService {
     private boolean boundsBelongToSecondary(AccessibilityNodeInfo root) {
         Rect r = new Rect();
         root.getBoundsInScreen(r);
-        // Layar kedua portrait 720x1280 atau landscape 1280x720.
+        // Layar kedua portrait 720x1440 atau landscape 1440x720.
         // Layar utama 720x1650 / 1650x720 tetap tertolak karena sisi
-        // panjangnya melampaui 1280.
+        // panjangnya melampaui tinggi layar kedua.
         return r.width() > 0 && r.width() <= SecondaryDisplayManager.HEIGHT + 2
                 && r.height() > 0 && r.height() <= SecondaryDisplayManager.HEIGHT + 2
                 && Math.min(r.width(), r.height())

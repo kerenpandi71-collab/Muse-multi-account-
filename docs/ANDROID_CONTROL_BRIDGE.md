@@ -163,3 +163,30 @@ Implemented in native Android code under `native/android/com/kerenpandi/musemana
   resize per kotak, sentuhan tiap kotak hanya ke layarnya.
 - MCP tetap jalan lewat jalur yang sama; tool lock/unlock/display_stop
   sekarang berarti layar agent pemanggil sendiri.
+
+## Update v7.5: virtual display ala codex-go + workspace ChatGPT
+
+- Geometri layar kedua **720x1440 @360dpi** (320x640dp), mendekati
+  layar fisik Redmi 12C 720x1650@360 tetapi sengaja tetap lebih
+  pendek: verifikasi tree/dump fail-closed membedakan layar kedua
+  dari layar utama lewat bounds, geometri 1:1 persis akan merusak
+  pembeda privasi itu.
+- Flag ladder: basis `PUBLIC|OWN_CONTENT_ONLY|SUPPORTS_TOUCH|
+  ROTATES_WITH_CONTENT|DESTROY_CONTENT_ON_REMOVAL`, tier trusted/
+  own-focus turun bertahap bila ROM menolak, tier terakhir jalur
+  lama terbukti. `setRequestedRefreshRate(60)` diminta eksplisit.
+  Display di ROM ini tetap untrusted (shell ditolak
+  `ADD_TRUSTED_DISPLAY`); status melaporkan flag/refresh nyata.
+- Status per layar kini melaporkan `frameFps` (frame yang benar-
+  benar diproduksi display = FPS render aplikasi/game),
+  `frameCount`, `lastFrameAgeMs`, `displayRefreshRate`,
+  `displayFlags`. FPS preview melayang terpisah dan dilabeli.
+- Capture frame pindah ke thread khusus (bukan main thread),
+  `maxImages=2`, pacing adaptif: preview terlihat salin 33ms,
+  tersembunyi 100ms; kotak besar refresh 33ms, kecil 80ms.
+- Workspace ChatGPT: deteksi toolchain tidak lagi tertipu symlink
+  guest Termux, `workspace_install_apk` membaca package lewat
+  PackageManager resmi (bukan substring manifest), dan
+  `workspace_toolchain_install` sekalian menyiapkan zip/unzip/curl/
+  python + `android.jar` resmi platform 35 di
+  `~/android-sdk/platforms/android-35/android.jar`.

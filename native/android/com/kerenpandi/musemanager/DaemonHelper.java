@@ -396,9 +396,17 @@ public final class DaemonHelper {
         JSONObject out = new JSONObject();
         try {
             MuseDaemon daemon = MuseDaemon.get(context, audit);
-            out.put("bound", daemonBound());
+            boolean bound = daemonBound();
+            out.put("bound", bound);
+            // Alias eksplisit: klien lama/ChatGPT membaca daemonBound,
+            // granted, dan userServiceBound. Semua dari sumber yang
+            // sama supaya status tidak lagi bertentangan dengan
+            // terminal UID 2000 yang sebenarnya jalan.
+            out.put("daemonBound", bound);
+            out.put("granted", bound);
+            out.put("userServiceBound", bound);
             out.put("state", state());
-            out.put("uid", daemonBound() ? daemon.daemonUid() : -1);
+            out.put("uid", bound ? daemon.daemonUid() : -1);
             out.put("pid", daemon.daemonPid());
             out.put("adbPaired", daemon.adb().wasPaired());
             out.put("spawnFailed", daemon.spawnFailed());

@@ -88,7 +88,7 @@ public final class BridgeDisplayPool {
 
     /**
      * Ambil/buat layar agent ini. createDisplay=true membuat VirtualDisplay
-     * sekarang bila belum aktif (720x1280 trusted, IME hide di daemon service).
+     * sekarang bila belum aktif (720x1440, IME hide di daemon service).
      * Agent kelima: Session queued, manager null.
      */
     public Session ensure(String key, String label, boolean createDisplay) {

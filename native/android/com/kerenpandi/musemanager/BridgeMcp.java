@@ -18,7 +18,7 @@ import org.json.JSONObject;
 public final class BridgeMcp {
     public static final String PROTOCOL_VERSION = "2025-03-26";
     public static final String SERVER_NAME = "muse-manager-ruang-kerja";
-    public static final String SERVER_VERSION = "1.6";
+    public static final String SERVER_VERSION = "1.7";
     /** Tools jalur ChatGPT: tanpa stop bridge/ssh/install. Terminal
      *  shell daemon bawaan UID 2000 (destruktif ditolak) + force_stop. */
     private static final java.util.Set<String> CHATGPT_TOOLS =
@@ -28,7 +28,13 @@ public final class BridgeMcp {
                     "accessibility", "tap_text", "input", "node",
                     "set_text", "scroll", "wait_for", "nav", "ocr",
                     "terminal", "force_stop", "termux_status", "display_start",
-                    "display_stop", "batch"));
+                    "display_stop", "batch",
+                    "workspace_status", "workspace_list", "workspace_read",
+                    "workspace_write", "workspace_mkdir",
+                    "workspace_delete", "workspace_run",
+                    "workspace_run_async", "workspace_toolchain_install",
+                    "workspace_job_status", "workspace_job_stop",
+                    "workspace_install_apk"));
 
     private BridgeMcp() {}
 
@@ -71,9 +77,25 @@ public final class BridgeMcp {
                                     + "Muse Manager di HP pengguna lewat OAuth. "
                                     + "Layar kedua terisolasi, layar utama "
                                     + "tidak boleh diganggu. Tools dibatasi: "
-                                    + "tidak ada stop bridge/SSH/install. "
-                                    + "Terminal hanya Termux terintegrasi, "
-                                    + "perintah destruktif ditolak. Lihat "
+                                    + "tidak ada stop bridge/SSH/install "
+                                    + "bebas. Terminal daemon UID 2000 atau "
+                                    + "Termux, perintah destruktif ditolak. "
+                                    + "Buat memodifikasi dan membangun "
+                                    + "aplikasi pakai workspace_* tools: "
+                                    + "workspace khusus ChatGPT terisolasi, "
+                                    + "HOME guest adalah workspace, /sdcard "
+                                    + "tidak di-bind, file hanya path relatif "
+                                    + "di workspace. workspace_status dulu; "
+                                    + "bila toolchain belum siap panggil "
+                                    + "workspace_toolchain_install sekali dan "
+                                    + "pantau workspace_job_status. Tulis "
+                                    + "source dengan workspace_write, build "
+                                    + "panjang dengan workspace_run_async, "
+                                    + "install APK hasil build dengan "
+                                    + "workspace_install_apk ke user 0, lalu "
+                                    + "uji di layar kedua. Jangan sentuh "
+                                    + "data profil, layar utama, pairing, "
+                                    + "atau Muse Manager sendiri. Lihat "
                                     + "look/tree dulu, jangan tap buta, "
                                     + "teks dirangkai lalu set_text sekali. "
                                     + "Buat melihat UI: lock dulu, lalu "
@@ -224,6 +246,41 @@ public final class BridgeMcp {
                 method = "POST"; path = "/v1/display/start"; break;
             case "display_stop":
                 method = "POST"; path = "/v1/display/stop"; break;
+            case "workspace_status":
+                method = "POST"; path = "/v1/chatgpt-workspace/status"; break;
+            case "workspace_list":
+                method = "POST"; path = "/v1/chatgpt-workspace/list";
+                body = new JSONObject(args.toString()); break;
+            case "workspace_read":
+                method = "POST"; path = "/v1/chatgpt-workspace/read";
+                body = new JSONObject(args.toString()); break;
+            case "workspace_write":
+                method = "POST"; path = "/v1/chatgpt-workspace/write";
+                body = new JSONObject(args.toString()); break;
+            case "workspace_mkdir":
+                method = "POST"; path = "/v1/chatgpt-workspace/mkdir";
+                body = new JSONObject(args.toString()); break;
+            case "workspace_delete":
+                method = "POST"; path = "/v1/chatgpt-workspace/delete";
+                body = new JSONObject(args.toString()); break;
+            case "workspace_run":
+                method = "POST"; path = "/v1/chatgpt-workspace/run";
+                body = new JSONObject(args.toString()); break;
+            case "workspace_run_async":
+                method = "POST"; path = "/v1/chatgpt-workspace/run-async";
+                body = new JSONObject(args.toString()); break;
+            case "workspace_toolchain_install":
+                method = "POST";
+                path = "/v1/chatgpt-workspace/toolchain-install"; break;
+            case "workspace_job_status":
+                method = "POST"; path = "/v1/chatgpt-workspace/job-status";
+                body = new JSONObject(args.toString()); break;
+            case "workspace_job_stop":
+                method = "POST"; path = "/v1/chatgpt-workspace/job-stop";
+                body = new JSONObject(args.toString()); break;
+            case "workspace_install_apk":
+                method = "POST"; path = "/v1/chatgpt-workspace/install-apk";
+                body = new JSONObject(args.toString()); break;
             case "batch":
                 method = "POST"; path = "/v1/batch";
                 body = new JSONObject(args.toString());
@@ -281,10 +338,16 @@ public final class BridgeMcp {
             }
             JSONObject daemon = body.optJSONObject("daemon");
             if (daemon != null) {
+                boolean bound = daemon.optBoolean("bound",
+                        daemon.optBoolean("daemonBound"));
                 slim.put("daemon", new JSONObject()
-                        .put("granted", daemon.optBoolean("granted"))
-                        .put("daemonBound",
-                                daemon.optBoolean("daemonBound"))
+                        .put("granted", bound)
+                        .put("bound", bound)
+                        .put("daemonBound", bound)
+                        .put("userServiceBound", bound)
+                        .put("uid", daemon.optInt("uid", bound ? 2000 : -1))
+                        .put("pid", daemon.optInt("pid", -1))
+                        .put("adbPaired", daemon.optBoolean("adbPaired"))
                         .put("state", daemon.optString("state", "")));
             }
             JSONObject chatgpt = body.optJSONObject("chatgpt");
@@ -327,7 +390,7 @@ public final class BridgeMcp {
             String name = req ? prop.substring(0, prop.length() - 1) : prop;
             String type = "string";
             if (name.equals("exact") || name.equals("confirmDestructive")
-                    || name.equals("stopOnError")) {
+                    || name.equals("stopOnError") || name.equals("append")) {
                 type = "boolean";
             } else if (name.equals("steps")) {
                 type = "array";
@@ -352,7 +415,9 @@ public final class BridgeMcp {
             new java.util.HashSet<>(java.util.Arrays.asList(
                     "status", "apps", "ram", "look", "look_full",
                     "look_grid", "tree", "ui", "windows", "accessibility",
-                    "ocr", "termux_status", "ssh_status"));
+                    "ocr", "termux_status", "ssh_status",
+                    "workspace_status", "workspace_list", "workspace_read",
+                    "workspace_job_status"));
 
     private static JSONObject tool(String name, String description,
                                    JSONObject inputSchema) throws Exception {
@@ -397,7 +462,7 @@ public final class BridgeMcp {
                 "Tangkapan gambar layar kamu (540x960) buat dilihat.",
                 schema()));
         tools.put(tool("look_full",
-                "Tangkapan gambar layar kamu resolusi penuh 720x1280.",
+                "Tangkapan gambar layar kamu resolusi penuh 720x1440.",
                 schema()));
         tools.put(tool("look_grid",
                 "Screenshot layar kamu + grid koordinat tiap 120px "
@@ -479,6 +544,53 @@ public final class BridgeMcp {
                 + "Tunggu pintar elemen muncul, hasil per langkah + "
                 + "totalElapsedMs. stopOnError default true.",
                 schema("steps!", "stopOnError")));
+        tools.put(tool("workspace_status",
+                "Status workspace bangun aplikasi khusus ChatGPT: "
+                + "isolasi, toolchain Java/aapt2/apksigner/d8, job aktif.",
+                schema()));
+        tools.put(tool("workspace_list",
+                "Daftar file/folder di workspace ChatGPT (path relatif).",
+                schema("path")));
+        tools.put(tool("workspace_read",
+                "Baca file teks di workspace ChatGPT (path relatif, maks 256 KB).",
+                schema("path!")));
+        tools.put(tool("workspace_write",
+                "Tulis/append file teks di workspace ChatGPT. Folder induk "
+                + "dibuat otomatis; path absolut/.. ditolak.",
+                schema("path!", "content!", "append")));
+        tools.put(tool("workspace_mkdir",
+                "Buat folder di workspace ChatGPT (path relatif).",
+                schema("path!")));
+        tools.put(tool("workspace_delete",
+                "Pindahkan file/folder workspace ChatGPT ke .trash "
+                + "(bukan hapus permanen).",
+                schema("path!")));
+        tools.put(tool("workspace_run",
+                "Jalankan perintah build/test singkat di workspace ChatGPT "
+                + "(Termux terintegrasi, HOME=workspace, tanpa /sdcard). "
+                + "Maks 180 detik; perintah keluar workspace ditolak.",
+                schema("command!", "timeoutSec")));
+        tools.put(tool("workspace_run_async",
+                "Jalankan build/perintah panjang sebagai job latar di "
+                + "workspace ChatGPT (maks 1800 detik). Pantau dengan "
+                + "workspace_job_status.",
+                schema("command!", "label", "timeoutSec")));
+        tools.put(tool("workspace_toolchain_install",
+                "Install toolchain Android sekali di Termux terintegrasi "
+                + "(OpenJDK 17, aapt2, apksigner, d8, android-tools, git) "
+                + "sebagai job latar. Makan ruang; pantau job status.",
+                schema()));
+        tools.put(tool("workspace_job_status",
+                "Status + ekor log job workspace ChatGPT.",
+                schema("job_id")));
+        tools.put(tool("workspace_job_stop",
+                "Stop job workspace ChatGPT yang sedang jalan.",
+                schema("job_id")));
+        tools.put(tool("workspace_install_apk",
+                "Install APK dari workspace ChatGPT ke Android user 0 "
+                + "lewat daemon ADB. Muse Manager/paket sistem kritis "
+                + "ditolak; sesudah install uji dengan launch di layar kedua.",
+                schema("path!")));
         tools.put(tool("stop",
                 "STOP bridge + semua layar + SSH. Darurat.",
                 schema()));
@@ -493,7 +605,8 @@ public final class BridgeMcp {
                             + "daemon bawaan UID 2000 (am/pm/dumpsys "
                             + "jalan, force-stop bisa), shell=termux = "
                             + "bash+pkg Termux terintegrasi. Perintah "
-                            + "destruktif ditolak.");
+                            + "destruktif ditolak. Buat bangun aplikasi "
+                            + "pakai workspace_* tools yang terisolasi.");
                 }
                 filtered.put(t);
             }
