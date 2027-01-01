@@ -33,15 +33,18 @@ jobs:
           nl = chr(10)
           manifest = Path('android/app/src/main/AndroidManifest.xml')
           source = manifest.read_text()
-          permission = '<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />' + nl + '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />'
-          if permission not in source:
-              source = source.replace('<application', '    ' + permission + nl + '    <application', 1)
+          for permission_name in ('android.permission.ACCESS_NETWORK_STATE', 'android.permission.POST_NOTIFICATIONS'):
+              marker = 'android:name="' + permission_name + '"'
+              if marker not in source:
+                  source = source.replace('<application', '    <uses-permission android:name="' + permission_name + '" />' + nl + '    <application', 1)
           activity = '<activity android:name=".MuseWebActivity" android:exported="false" android:configChanges="keyboard|keyboardHidden|orientation|screenSize" />'
-          source = source.replace('</application>', '    ' + activity + nl + '    </application>')
+          if 'android:name=".MuseWebActivity"' not in source:
+              source = source.replace('</application>', '    ' + activity + nl + '    </application>')
           manifest.write_text(source)
           gradle = Path('android/app/build.gradle')
           source = gradle.read_text()
-          source += nl + 'dependencies { implementation "androidx.webkit:webkit:1.9.0" }' + nl
+          if 'androidx.webkit:webkit:' not in source:
+              source += nl + 'dependencies { implementation "androidx.webkit:webkit:1.9.0" }' + nl
           gradle.write_text(source)
           main = Path('android/app/src/main/java/com/kerenpandi/musemanager/MainActivity.java')
           if not main.exists():
