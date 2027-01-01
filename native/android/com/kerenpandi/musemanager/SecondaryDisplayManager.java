@@ -264,6 +264,21 @@ public final class SecondaryDisplayManager {
 
     public String launchedPackage() { return launchedPackage; }
 
+    /** Mark launch as verified only after Accessibility observes that exact package on this display. */
+    public synchronized void markLaunchVerified(String packageName) {
+        if (packageName != null && packageName.equals(launchedPackage)) {
+            launchVerified = true;
+        }
+    }
+
+    /** Clear stale launch metadata after a successful force-stop of that package. */
+    public synchronized void clearLaunchedPackage(String packageName) {
+        if (packageName != null && packageName.equals(launchedPackage)) {
+            launchedPackage = "";
+            launchVerified = false;
+        }
+    }
+
     /**
      * Salinan frame buat panel. Bitmap internal TIDAK pernah diekspos:
      * capture() me-recycle frame lama tiap frame baru, jadi bitmap yang
