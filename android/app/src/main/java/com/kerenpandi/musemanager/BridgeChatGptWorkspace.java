@@ -393,6 +393,28 @@ public final class BridgeChatGptWorkspace {
                             + pkg + " dari workspace ChatGPT");
                 }
             }
+            // Tanda tangan wajib sama bila package sudah terpasang:
+            // APK bertanda tangan beda (mis. debug CI) tidak boleh
+            // menimpa aplikasi sehat dan mengunci update berikutnya.
+            try {
+                android.content.pm.PackageInfo installed = ctx
+                        .getPackageManager().getPackageInfo(apkPackage,
+                                android.content.pm.PackageManager
+                                        .GET_SIGNING_CERTIFICATES);
+                android.content.pm.PackageInfo archiveSigned = ctx
+                        .getPackageManager().getPackageArchiveInfo(
+                                apk.getAbsolutePath(),
+                                android.content.pm.PackageManager
+                                        .GET_SIGNING_CERTIFICATES);
+                java.util.Set<String> a = signerDigests(installed);
+                java.util.Set<String> b = signerDigests(archiveSigned);
+                if (a.isEmpty() || b.isEmpty() || !a.equals(b)) {
+                    throw new Exception("install ditolak: tanda tangan APK "
+                            + "beda dari package terpasang " + apkPackage);
+                }
+            } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+                // Package baru: belum ada tanda tangan pembanding.
+            }
             File staged = stageForInstall(ctx, apk);
             // system_server tidak boleh membaca APK langsung dari
             // /sdcard (SELinux fuse). Daemon shell menyalin dulu ke
@@ -404,7 +426,7 @@ public final class BridgeChatGptWorkspace {
                     + "code=$?; rm -f /data/local/tmp/muse-chatgpt-install.apk; "
                     + "exit $code";
             String shellOut = DaemonHelper.get(ctx, audit)
-                    .terminalViaService(command, false, 120);
+                    .terminalViaService(command, true, 120);
             if (shellOut == null || shellOut.isEmpty()) {
                 throw new Exception("daemon ADB belum terikat; "
                         + "pastikan Debugging nirkabel nyala lalu Mulai Kerja");
@@ -425,6 +447,20 @@ public final class BridgeChatGptWorkspace {
             if (!success) out.put("error", "pm install gagal: " + output.trim());
         } catch (Exception e) {
             putError(out, e);
+        }
+        return out;
+    }
+
+
+    private static java.util.Set<String> signerDigests(
+            android.content.pm.PackageInfo info) throws Exception {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        if (info == null || info.signingInfo == null) return out;
+        android.content.pm.Signature[] sigs = info.signingInfo
+                .getApkContentsSigners();
+        if (sigs == null) return out;
+        for (android.content.pm.Signature sig : sigs) {
+            out.add(sha256(sig.toByteArray()));
         }
         return out;
     }
